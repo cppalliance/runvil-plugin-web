@@ -1348,7 +1348,7 @@ dependencies = [
 [[package]]
 name = "runvil-plugin-sdk"
 version = "0.7.0"
-source = "git+https://github.com/cppalliance/runvil-plugin-api?rev=42c109fdc8bffd15ee6b6d7afcc04383aa27373a#42c109fdc8bffd15ee6b6d7afcc04383aa27373a"
+source = "git+https://github.com/cppalliance/runvil-plugin-api?rev=450afa2d3b0d70c3f2a4a9f89f5938da5ef0fb78#450afa2d3b0d70c3f2a4a9f89f5938da5ef0fb78"
 dependencies = [
  "runvil-plugin-sys",
 ]
@@ -1356,7 +1356,7 @@ dependencies = [
 [[package]]
 name = "runvil-plugin-sys"
 version = "0.7.0"
-source = "git+https://github.com/cppalliance/runvil-plugin-api?rev=42c109fdc8bffd15ee6b6d7afcc04383aa27373a#42c109fdc8bffd15ee6b6d7afcc04383aa27373a"
+source = "git+https://github.com/cppalliance/runvil-plugin-api?rev=450afa2d3b0d70c3f2a4a9f89f5938da5ef0fb78#450afa2d3b0d70c3f2a4a9f89f5938da5ef0fb78"
 
 [[package]]
 name = "rustc-hash"

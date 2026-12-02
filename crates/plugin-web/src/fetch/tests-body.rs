@@ -116,6 +116,29 @@ async fn a_short_article_below_a_long_menu_is_returned_and_raw_returns_the_menu(
     );
 }
 
+/// `readabilityrs` finds no article, so the whole page is returned and cut
+/// at `max_chars`, though it is over it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_with_no_article_over_max_chars_returns_the_cut_whole_page() {
+    let (port, _hits) = spawn_server().await;
+    let tool = loopback_tool(port);
+    let url = format!("http://localhost:{port}/topics");
+
+    let out = tool
+        .call(serde_json::json!({ "url": url }))
+        .await
+        .expect("a topics fetch must succeed")
+        .text()
+        .to_owned();
+    let (header, body) = split_header(&out);
+
+    assert!(
+        header.contains("extraction: raw-html") && header.contains("truncated: true"),
+        "got: {header}"
+    );
+    assert!(body.contains("Forum topic number 0"), "got: {body}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn text_over_max_chars_is_truncated_on_char_boundary() {
     let (port, _hits) = spawn_server().await;

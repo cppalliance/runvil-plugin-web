@@ -33,10 +33,9 @@
 //! the main article with `readabilityrs` and renders it to markdown.
 //! When the call asks for `raw`, `htmd` converts the whole page to
 //! markdown. It also does so in place of the article when the article is
-//! too small a part of the page and the whole page fits in `max_chars`.
-//! Any other text
-//! body, such as JSON, XML, or plain text, is decoded and returned
-//! verbatim. The tool refuses every other type, and a response that
+//! empty, and when it is too small a part of the page and the whole page
+//! fits in `max_chars`. Any other text body, such as JSON, XML, or plain
+//! text, is decoded and returned verbatim. The tool refuses every other type, and a response that
 //! declares none.
 //!
 //! The answer is untrusted output: three header lines, then a blank

@@ -178,6 +178,23 @@ async fn archive() -> Html<String> {
     ))
 }
 
+/// A forum topic list, longer than the default `max_chars`, served only
+/// inside `<noscript>`, so `readabilityrs` finds no article in it.
+async fn topics() -> Html<String> {
+    let mut rows = String::new();
+    for i in 0..1_500 {
+        write!(
+            rows,
+            "<li><a href=\"/t/{i}\">Forum topic number {i}</a></li>"
+        )
+        .expect("writing to a String cannot fail");
+    }
+    Html(format!(
+        "<html><head><title>T</title></head><body><div id=\"app\"></div>\
+         <noscript><ul>{rows}</ul></noscript></body></html>"
+    ))
+}
+
 async fn gzip_bomb() -> impl IntoResponse {
     let raw = "A".repeat(200_000);
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
@@ -331,6 +348,7 @@ async fn spawn_server() -> (u16, Arc<AtomicUsize>) {
         .route("/unicode", get(unicode))
         .route("/large", get(large))
         .route("/archive", get(archive))
+        .route("/topics", get(topics))
         .route("/gzip", get(gzip_bomb))
         .route("/liar", get(liar_content_length))
         .route("/table", get(table))

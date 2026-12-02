@@ -161,10 +161,12 @@ pub(crate) fn decode_body(
 /// article is under [`MIN_ARTICLE_CHARS`] characters, or under
 /// [`SHORT_ARTICLE_CHARS`] and under a fifth of the whole page: such an
 /// article is a fragment of a page that is not an article, such as a profile
-/// or a list of links. The whole page takes its place only when it is at most
-/// `max_chars` characters, the most a fetch returns: a longer page would be
-/// cut, and the cut could drop the article. Rendering never fails: the worst
-/// case is an empty string when even the whole-page rendering produces no text.
+/// or a list of links. An article with any text keeps its place when the
+/// whole page is over `max_chars` characters, the most a fetch returns: the
+/// page would be cut, and the cut could drop the article. An empty article
+/// always gives way to the whole page, which the caller then cuts at
+/// `max_chars`. Rendering never fails: the worst case is an empty string when
+/// even the whole-page rendering produces no text.
 ///
 /// Each relative link and image source in what is rendered is made absolute
 /// against `base_url`, the URL the page was served from, as [`absolutize`]
@@ -224,7 +226,7 @@ pub(crate) fn extract_html(
     if article_chars >= MIN_ARTICLE_CHARS && article_chars * MIN_ARTICLE_SHARE >= page_chars {
         return (article_markdown, Extraction::Readability);
     }
-    if page_chars == 0 || page_chars > max_chars {
+    if page_chars == 0 || (article_chars > 0 && page_chars > max_chars) {
         return (article_markdown, Extraction::Readability);
     }
     (page_markdown, Extraction::RawHtml)
@@ -857,6 +859,19 @@ mod tests {
         let (markdown, mode) = super::extract_html(&html, None, false, page_chars - 1);
         assert_eq!(mode, Extraction::Readability, "got: {markdown}");
         assert!(!markdown.contains("Story number"), "got: {markdown}");
+    }
+
+    #[test]
+    fn an_empty_article_gives_way_to_the_whole_page_even_over_max_chars() {
+        let rows = "<li>A topic in the list</li>".repeat(50);
+        let html = format!("<html><body><noscript><ul>{rows}</ul></noscript></body></html>");
+        let (page, _mode) = extract_html(&html, None, true);
+        assert!(!page.trim().is_empty(), "got: {page}");
+
+        let (markdown, mode) = super::extract_html(&html, None, false, 1);
+
+        assert_eq!(mode, Extraction::RawHtml, "got: {markdown}");
+        assert_eq!(markdown, page);
     }
 
     #[test]

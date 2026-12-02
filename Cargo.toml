@@ -7,9 +7,9 @@ edition = "2024"
 license = "BSL-1.0"
 
 [workspace.dependencies]
-# The Plugin SDK at contract 0.8, pinned to a commit. A Host loads this
+# The Plugin SDK at contract 0.9, pinned to a commit. A Host loads this
 # Plugin only when its Harness speaks the same contract version.
-runvil-plugin-sdk = { version = "0.8.0", git = "https://github.com/cppalliance/runvil-plugin-api", rev = "f2d42cc41b0f28f81ac73193f21c2eacfafc11d9" }
+runvil-plugin-sdk = { version = "0.9.0", git = "https://github.com/cppalliance/runvil-plugin-api", rev = "4c10a7d4d26c11e6a3055c6f6c4b5657f1bf2faa" }
 # The HTTP client, over rustls with one crypto backend, aws-lc-rs. reqwest
 # 0.13 has no feature that picks `ring`, and CI checks that `ring` stays
 # out of the workspace's normal dependency graph. Root certificates come

@@ -1083,9 +1083,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
@@ -1347,16 +1347,16 @@ dependencies = [
 
 [[package]]
 name = "runvil-plugin-sdk"
-version = "0.7.0"
-source = "git+https://github.com/cppalliance/runvil-plugin-api?rev=450afa2d3b0d70c3f2a4a9f89f5938da5ef0fb78#450afa2d3b0d70c3f2a4a9f89f5938da5ef0fb78"
+version = "0.8.0"
+source = "git+https://github.com/cppalliance/runvil-plugin-api?rev=f2d42cc41b0f28f81ac73193f21c2eacfafc11d9#f2d42cc41b0f28f81ac73193f21c2eacfafc11d9"
 dependencies = [
  "runvil-plugin-sys",
 ]
 
 [[package]]
 name = "runvil-plugin-sys"
-version = "0.7.0"
-source = "git+https://github.com/cppalliance/runvil-plugin-api?rev=450afa2d3b0d70c3f2a4a9f89f5938da5ef0fb78#450afa2d3b0d70c3f2a4a9f89f5938da5ef0fb78"
+version = "0.8.0"
+source = "git+https://github.com/cppalliance/runvil-plugin-api?rev=f2d42cc41b0f28f81ac73193f21c2eacfafc11d9#f2d42cc41b0f28f81ac73193f21c2eacfafc11d9"
 
 [[package]]
 name = "rustc-hash"

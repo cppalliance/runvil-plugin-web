@@ -131,12 +131,12 @@ impl Pack for WebPack {
             ToolInfo::new(
                 FETCH,
                 self.fetch.description(),
-                self.fetch.parameters_schema().to_string(),
+                self.fetch.parameters_schema(),
             ),
             ToolInfo::new(
                 SEARCH,
                 self.search.description(),
-                self.search.parameters_schema().to_string(),
+                self.search.parameters_schema(),
             ),
         ]
     }

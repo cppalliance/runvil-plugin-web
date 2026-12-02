@@ -114,7 +114,7 @@ fn schema(pack: &PackRun<'_>, tool: &str) -> Value {
         .iter()
         .find(|listed| listed.name == tool)
         .unwrap_or_else(|| panic!("the Pack lists a tool named {tool}"));
-    serde_json::from_str(&listed.parameters).expect("the schema is JSON")
+    listed.input_schema.clone()
 }
 
 /// What a served connection does once the request has arrived.

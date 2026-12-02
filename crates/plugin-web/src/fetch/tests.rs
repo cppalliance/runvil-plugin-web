@@ -6,6 +6,7 @@
 //! the body tests (size caps, truncation, content types, charsets) sit in
 //! the child modules and share these fixtures.
 
+use std::fmt::Write as _;
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -156,6 +157,25 @@ async fn unicode() -> Html<&'static str> {
 async fn large() -> Html<String> {
     let filler = "x".repeat(200_000);
     Html(format!("<html><body><p>{filler}</p></body></html>"))
+}
+
+/// A short article below an archive menu longer than the default
+/// `max_chars`.
+async fn archive() -> Html<String> {
+    let mut menu = String::new();
+    for i in 0..1_500 {
+        write!(
+            menu,
+            r#"<li><a href="/archive/{i}">Archive entry number {i}</a></li>"#
+        )
+        .expect("writing to a String cannot fail");
+    }
+    let prose =
+        "<p>The article a reader came for, which says one thing in plain words.</p>".repeat(5);
+    Html(format!(
+        "<html><head><title>T</title></head><body><nav><ul>{menu}</ul></nav>\
+         <article><h1>The article</h1>{prose}</article></body></html>"
+    ))
 }
 
 async fn gzip_bomb() -> impl IntoResponse {
@@ -310,6 +330,7 @@ async fn spawn_server() -> (u16, Arc<AtomicUsize>) {
         .route("/target", get(target))
         .route("/unicode", get(unicode))
         .route("/large", get(large))
+        .route("/archive", get(archive))
         .route("/gzip", get(gzip_bomb))
         .route("/liar", get(liar_content_length))
         .route("/table", get(table))

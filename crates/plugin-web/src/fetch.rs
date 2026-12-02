@@ -185,8 +185,9 @@ impl FetchClient {
                     Err(e) => return soft_or_hard(&e),
                 };
                 let base_url = final_url.clone();
-                let rendering =
-                    on_blocking_thread(move || extract_html(&decoded, Some(&base_url), raw));
+                let rendering = on_blocking_thread(move || {
+                    extract_html(&decoded, Some(&base_url), raw, max_chars)
+                });
                 let Some((markdown, extraction)) = rendering.await else {
                     return Err(did_not_finish());
                 };

@@ -31,8 +31,10 @@
 //! extraction. The tool sends one GET request and chooses how to render
 //! the response from its `Content-Type`. For an HTML page, it extracts
 //! the main article with `readabilityrs` and renders it to markdown.
-//! When a page yields too little article text, or the call asks for
-//! `raw`, `htmd` converts the whole page to markdown. Any other text
+//! When the call asks for `raw`, `htmd` converts the whole page to
+//! markdown. It also does so in place of the article when the article is
+//! too small a part of the page and the whole page fits in `max_chars`.
+//! Any other text
 //! body, such as JSON, XML, or plain text, is decoded and returned
 //! verbatim. The tool refuses every other type, and a response that
 //! declares none.

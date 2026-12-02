@@ -73,6 +73,49 @@ async fn gzip_bomb_refused_on_decompressed_count() {
     assert!(result.contains("exceeds"), "got: {result}");
 }
 
+/// The whole page is over the default `max_chars`, so falling back to it would
+/// return only the menu at its top.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_short_article_below_a_long_menu_is_returned_and_raw_returns_the_menu() {
+    let (port, _hits) = spawn_server().await;
+    let tool = loopback_tool(port);
+    let url = format!("http://localhost:{port}/archive");
+
+    let out = tool
+        .call(serde_json::json!({ "url": url }))
+        .await
+        .expect("an archive fetch must succeed")
+        .text()
+        .to_owned();
+    let (header, body) = split_header(&out);
+    assert!(
+        header.contains("extraction: readability") && header.contains("truncated: false"),
+        "got: {header}"
+    );
+    assert!(
+        body.contains("The article a reader came for"),
+        "got: {body}"
+    );
+    assert!(!body.contains("Archive entry"), "got: {body}");
+
+    let out = tool
+        .call(serde_json::json!({ "url": url, "raw": true }))
+        .await
+        .expect("a raw archive fetch must succeed")
+        .text()
+        .to_owned();
+    let (header, body) = split_header(&out);
+    assert!(
+        header.contains("extraction: raw-html") && header.contains("truncated: true"),
+        "got: {header}"
+    );
+    assert!(body.contains("Archive entry number 0"), "got: {body}");
+    assert!(
+        !body.contains("The article a reader came for"),
+        "got: {body}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn text_over_max_chars_is_truncated_on_char_boundary() {
     let (port, _hits) = spawn_server().await;

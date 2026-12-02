@@ -161,15 +161,22 @@ pub(crate) fn decode_body(
 /// article is under [`MIN_ARTICLE_CHARS`] characters, or under
 /// [`SHORT_ARTICLE_CHARS`] and under a fifth of the whole page: such an
 /// article is a fragment of a page that is not an article, such as a profile
-/// or a list of links. Rendering never fails: the worst case is an empty
-/// string when even the whole-page rendering produces no text.
+/// or a list of links. The whole page takes its place only when it is at most
+/// `max_chars` characters, the most a fetch returns: a longer page would be
+/// cut, and the cut could drop the article. Rendering never fails: the worst
+/// case is an empty string when even the whole-page rendering produces no text.
 ///
 /// Each relative link and image source in what is rendered is made absolute
 /// against `base_url`, the URL the page was served from, as [`absolutize`]
 /// says, so a model can fetch what the markdown links to. On the readability
 /// path this happens after `readabilityrs` has picked each image's source,
 /// which may come from `data-src` or `srcset` rather than `src`.
-pub(crate) fn extract_html(html: &str, base_url: Option<&Url>, raw: bool) -> (String, Extraction) {
+pub(crate) fn extract_html(
+    html: &str,
+    base_url: Option<&Url>,
+    raw: bool,
+    max_chars: usize,
+) -> (String, Extraction) {
     let document = base_url.and_then(|_| parse(html));
     let base = document
         .as_ref()
@@ -217,7 +224,7 @@ pub(crate) fn extract_html(html: &str, base_url: Option<&Url>, raw: bool) -> (St
     if article_chars >= MIN_ARTICLE_CHARS && article_chars * MIN_ARTICLE_SHARE >= page_chars {
         return (article_markdown, Extraction::Readability);
     }
-    if page_chars == 0 {
+    if page_chars == 0 || page_chars > max_chars {
         return (article_markdown, Extraction::Readability);
     }
     (page_markdown, Extraction::RawHtml)
@@ -451,8 +458,13 @@ mod tests {
 
     use url::Url;
 
-    use super::{Extraction, LinkBase, absolutize, extract_html, parse};
+    use super::{Extraction, LinkBase, absolutize, parse};
     use crate::url_policy::MAX_URL_CHARS;
+
+    /// [`super::extract_html`] with no cap on the length of the result.
+    fn extract_html(html: &str, base_url: Option<&Url>, raw: bool) -> (String, Extraction) {
+        super::extract_html(html, base_url, raw, usize::MAX)
+    }
 
     /// Parses `s` into a [`Url`], panicking with context on failure.
     fn url(s: &str) -> Url {
@@ -829,6 +841,20 @@ mod tests {
 
         let (markdown, mode) = extract_html(&html, None, false);
 
+        assert_eq!(mode, Extraction::Readability, "got: {markdown}");
+        assert!(!markdown.contains("Story number"), "got: {markdown}");
+    }
+
+    #[test]
+    fn a_short_article_stays_the_result_when_the_whole_page_is_over_max_chars() {
+        let html = article_beside_a_list(5, 100);
+        let (page, _mode) = extract_html(&html, None, true);
+        let page_chars = page.trim().chars().count();
+
+        let (fits, mode) = super::extract_html(&html, None, false, page_chars);
+        assert_eq!(mode, Extraction::RawHtml, "got: {fits}");
+
+        let (markdown, mode) = super::extract_html(&html, None, false, page_chars - 1);
         assert_eq!(mode, Extraction::Readability, "got: {markdown}");
         assert!(!markdown.contains("Story number"), "got: {markdown}");
     }

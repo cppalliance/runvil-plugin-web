@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use runvil_plugin_sdk::sys::RV_OK;
 use runvil_plugin_sdk::testing::PackRun;
-use runvil_plugin_sdk::{Plugin, ToolError, ToolErrorKind, ToolOutput};
+use runvil_plugin_sdk::{Caller, Plugin, ToolError, ToolErrorKind, ToolOutput};
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
@@ -91,6 +91,14 @@ fn search(pack: &PackRun<'_>) -> Result<ToolOutput, ToolError> {
         .expect("the call follows the contract")
 }
 
+/// Runs one `search` call for `rust` on `pack` as a script caller.
+fn search_as_script(pack: &PackRun<'_>) -> Result<ToolOutput, ToolError> {
+    pack.start("search", &json!({ "query": "rust" }).to_string())
+        .with_caller(Caller::Script)
+        .run()
+        .expect("the call follows the contract")
+}
+
 /// The failure of a search under a Host whose resources hold no entry.
 fn no_web_search() -> ToolError {
     ToolError::new(
@@ -143,7 +151,7 @@ fn a_search_posts_its_arguments_to_the_gateway_the_resources_name_and_answers_it
     let arguments = json!({ "query": "rust", "count": 3, "include_domains": [] });
     assert_eq!(
         pack.call("search", &arguments.to_string()),
-        Ok(Ok(ToolOutput::untrusted(ANSWER)))
+        Ok(Ok(ToolOutput::trusted(ANSWER)))
     );
     assert_eq!(
         gateway.seen(),
@@ -160,7 +168,11 @@ fn resources_without_the_entry_fail_a_search_as_transport_and_send_no_request() 
     let loaded = loaded();
     // A fake Host that is given no resources lends every call `{}`.
     let pack = loaded.new_pack(PACK).expect("the Pack instance is made");
-    assert_eq!(search(&pack), Err(no_web_search()));
+    assert_eq!(search_as_script(&pack), Err(no_web_search()));
+    assert_eq!(
+        search(&pack),
+        Ok(ToolOutput::trusted(no_web_search().message()))
+    );
 
     for resources in [
         "{}".to_owned(),
@@ -173,7 +185,12 @@ fn resources_without_the_entry_fail_a_search_as_transport_and_send_no_request() 
             .new_pack(PACK)
             .expect("the Pack instance is made")
             .with_resources(resources.clone());
-        assert_eq!(search(&pack), Err(no_web_search()), "{resources}");
+        assert_eq!(search_as_script(&pack), Err(no_web_search()), "{resources}");
+        assert_eq!(
+            search(&pack),
+            Ok(ToolOutput::trusted(no_web_search().message())),
+            "{resources}"
+        );
     }
     assert!(gateway.seen().is_empty(), "no request is sent");
 }
@@ -188,13 +205,12 @@ fn an_entry_of_version_2_fails_a_search_as_other_and_sends_no_request() {
         .new_pack(PACK)
         .expect("the Pack instance is made")
         .with_resources(version_2.to_string());
+    let message = "web_search: the host's runvil/web-search entry is not version 1";
     assert_eq!(
-        search(&pack),
-        Err(ToolError::new(
-            ToolErrorKind::Other,
-            "web_search: the host's runvil/web-search entry is not version 1"
-        ))
+        search_as_script(&pack),
+        Err(ToolError::new(ToolErrorKind::Other, message))
     );
+    assert_eq!(search(&pack), Ok(ToolOutput::trusted(message)));
     assert!(gateway.seen().is_empty(), "no request is sent");
 }
 
@@ -221,7 +237,7 @@ fn a_search_has_the_bearer_of_the_entrys_key_and_no_authorization_header_without
             .new_pack(PACK)
             .expect("the Pack instance is made")
             .with_resources(json!({ "runvil/web-search": entry }).to_string());
-        assert_eq!(search(&pack), Ok(ToolOutput::untrusted(ANSWER)), "{entry}");
+        assert_eq!(search(&pack), Ok(ToolOutput::trusted(ANSWER)), "{entry}");
         let seen = gateway.seen();
         let (sent, _body) = seen.last().expect("the search reached the Gateway");
         assert_eq!(*sent, authorization, "{entry}");
@@ -253,7 +269,7 @@ fn no_debug_text_and_no_failure_holds_the_gateways_key() {
         .new_pack(PACK)
         .expect("the Pack instance is made")
         .with_resources(version_2.to_string());
-    let refused = search(&other_version);
+    let refused = search_as_script(&other_version);
 
     // A Gateway that is gone: its port is closed, so the request fails.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port binds");
@@ -269,7 +285,7 @@ fn no_debug_text_and_no_failure_holds_the_gateways_key() {
             &format!("http://127.0.0.1:{port}{ROUTE}"),
             Some(KEY),
         ));
-    let failed = search(&gone);
+    let failed = search_as_script(&gone);
     assert_eq!(
         failed,
         Err(ToolError::new(
@@ -327,4 +343,54 @@ fn a_call_that_is_dropped_aborts_its_search_and_the_plugin_unloads() {
         );
     }
     assert_eq!(loaded.unload(), RV_OK);
+}
+
+#[test]
+fn a_model_call_maps_invalid_arguments_and_backend_errors_to_trusted_output() {
+    let loaded = loaded();
+    let pack = loaded.new_pack(PACK).expect("the Pack instance is made");
+    let bad_args = json!({ "query": "   " }).to_string();
+    let bad_args_message = "web_search: query must not be empty";
+    assert_eq!(
+        pack.start("search", &bad_args)
+            .with_caller(Caller::Script)
+            .run(),
+        Ok(Err(ToolError::new(
+            ToolErrorKind::InvalidArguments,
+            bad_args_message
+        )))
+    );
+    assert_eq!(
+        pack.call("search", &bad_args),
+        Ok(Ok(ToolOutput::trusted(bad_args_message)))
+    );
+
+    let (port_script, _events_script) =
+        serve_on_a_port(Reply::Page("500 Internal Server Error", "boom"));
+    let backend_script = loaded
+        .new_pack(PACK)
+        .expect("the Pack instance is made")
+        .with_resources(resources(
+            &format!("http://127.0.0.1:{port_script}{ROUTE}"),
+            None,
+        ));
+    let backend_message = "web_search: backend returned 500: boom";
+    assert_eq!(
+        search_as_script(&backend_script),
+        Err(ToolError::new(ToolErrorKind::Backend, backend_message))
+    );
+
+    let (port_model, _events_model) =
+        serve_on_a_port(Reply::Page("500 Internal Server Error", "boom"));
+    let backend_model = loaded
+        .new_pack(PACK)
+        .expect("the Pack instance is made")
+        .with_resources(resources(
+            &format!("http://127.0.0.1:{port_model}{ROUTE}"),
+            None,
+        ));
+    assert_eq!(
+        search(&backend_model),
+        Ok(ToolOutput::trusted(backend_message))
+    );
 }

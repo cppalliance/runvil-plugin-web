@@ -37,9 +37,9 @@
 //! verbatim. The tool refuses every other type, and a response that
 //! declares none.
 //!
-//! The answer is untrusted output: three header lines, then a blank
-//! line, then the text. The header lines are `url:`, the URL the text
-//! came from once every redirect was followed, `truncated:`, and
+//! The answer is trusted output: three header lines, then a blank line,
+//! then the text. The header lines are `url:`, the URL the text came
+//! from once every redirect was followed, `truncated:`, and
 //! `extraction:`, how the text was made. The text is cut at 40,000
 //! characters, or at `max_chars` when the call names fewer.
 //!
@@ -49,10 +49,12 @@
 //! port outside the policy, has an IP address for its host, or resolves
 //! to no address the policy allows. A call whose fetch task panics, or
 //! whose page makes the rendering panic, fails with `web_fetch: the fetch
-//! task did not finish`. Anything else that goes wrong is an untrusted
+//! task did not finish`. Anything else that goes wrong is a trusted
 //! output that says so, such as an HTTP error status, a timeout, a
 //! refused redirect, a body over the size cap, or a type the tool does
-//! not render. The model reads it and can try another URL.
+//! not render. The model reads it and can try another URL. On a model
+//! call, every failure above is also returned as trusted output with its
+//! message; on a script call, it is returned as a `ToolError`.
 //!
 //! # The fetch policy
 //!
@@ -95,7 +97,7 @@
 //! rules of its own, which are stricter in places, such as the form of a
 //! country code, and it answers what it refuses with an error status.
 //!
-//! The answer is untrusted output: the Gateway's reply as compact JSON,
+//! The answer is trusted output: the Gateway's reply as compact JSON,
 //! an object with the `query` the Gateway ran and a `results` array.
 //! Each result has a `title`, a `url`, and a `description`, and it has
 //! an `age`, a `site_name`, and `extra_snippets` when the Gateway sent
@@ -123,6 +125,10 @@
 //!   `web_search: the host's runvil/web-search entry is not version 1`,
 //!   and when the task of the search does not come to its end, with
 //!   `web_search: the search task did not finish`.
+//!
+//! On a script call, these failures are returned as `ToolError` with
+//! those kinds. On a model call, any failure is returned as trusted
+//! output holding the error message.
 //!
 //! # Where a search goes
 //!
@@ -216,7 +222,9 @@
 //!   output, no failure, and no `Debug` text. No failure quotes the
 //!   Host's resources. `gateway.rs` alone takes the key out of them, and
 //!   the fields it keeps the key in are private to it.
-//! - Every output of both tools is untrusted.
+//! - Every output of both tools is trusted. On a model call, any
+//!   `ToolError` is mapped to trusted output with its message; on a
+//!   script call, `ToolError` is returned as-is.
 //! - The Plugin instance owns a tokio runtime with two worker threads,
 //!   with I/O and time on, and every request, a fetch and a search
 //!   alike, runs as a task on it. Dropping the instance drops the

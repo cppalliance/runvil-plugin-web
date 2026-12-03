@@ -232,14 +232,14 @@ async fn flat_text_body_read_failure_is_soft() {
     let url = format!("http://localhost:{port}/plainbroken");
     // The mid-stream failure must be a soft (recoverable) return, never a
     // hard error: identical to the HTML and structured routes. A `text()`
-    // return proves the outcome was soft untrusted output.
+    // return proves the outcome was soft trusted output.
     let outcome = tool
         .call(serde_json::json!({ "url": url }))
         .await
         .expect("a mid-stream flat-text failure must be a soft return, not a hard error");
     assert!(
-        !outcome.is_trusted(),
-        "a soft body-read failure must be untrusted output"
+        outcome.is_trusted(),
+        "a soft body-read failure must be trusted output"
     );
     let result = outcome.text().to_owned();
     assert!(

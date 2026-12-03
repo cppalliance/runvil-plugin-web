@@ -195,16 +195,13 @@ fn full_and_bare_results() -> Value {
 }
 
 #[tokio::test]
-async fn results_render_as_the_gateways_serialization_and_are_untrusted() {
+async fn results_render_as_the_gateways_serialization_and_are_trusted() {
     let (mock, _seen) = gateway_answering(full_and_bare_results()).await;
     let output = search(&mock.url(), serde_json::json!({ "query": "rust" }))
         .await
         .expect("the Gateway's results render");
 
-    assert!(
-        !output.is_trusted(),
-        "external search content must be marked untrusted"
-    );
+    assert!(output.is_trusted(), "search content must be marked trusted");
     // The Gateway's `WebSearchResponse` serialization of the same results:
     // its field order, with an absent `age` or `site_name` and empty
     // `extra_snippets` left out.

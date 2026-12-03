@@ -23,7 +23,9 @@ use std::time::Duration;
 
 use runvil_plugin_sdk::sys::RV_OK;
 use runvil_plugin_sdk::testing::{self, Loaded, PackRun};
-use runvil_plugin_sdk::{Pack, PackInfo, Plugin, Refusal, ToolError, ToolErrorKind, ToolOutput};
+use runvil_plugin_sdk::{
+    Caller, Pack, PackInfo, Plugin, Refusal, ToolError, ToolErrorKind, ToolOutput,
+};
 use serde_json::{Value, json};
 
 use super::{Web, chain};
@@ -104,6 +106,14 @@ fn loaded_for_loopback() -> Loaded {
 /// does.
 fn fetch(pack: &PackRun<'_>, url: &str) -> Result<ToolOutput, ToolError> {
     pack.call("fetch", &json!({ "url": url }).to_string())
+        .expect("the call follows the contract")
+}
+
+/// Runs one `fetch` call for `url` on `pack` as a script caller.
+fn fetch_as_script(pack: &PackRun<'_>, url: &str) -> Result<ToolOutput, ToolError> {
+    pack.start("fetch", &json!({ "url": url }).to_string())
+        .with_caller(Caller::Script)
+        .run()
         .expect("the call follows the contract")
 }
 
@@ -353,13 +363,19 @@ fn a_call_the_tool_refuses_fails_as_invalid_arguments_with_its_message_word_for_
         ),
     ];
     for (arguments, message) in cases {
+        let raw = arguments.to_string();
         assert_eq!(
-            pack.call("fetch", &arguments.to_string()),
+            pack.start("fetch", &raw).with_caller(Caller::Script).run(),
             Ok(Err(ToolError::new(
                 ToolErrorKind::InvalidArguments,
                 message
             ))),
-            "{arguments}"
+            "script: {arguments}"
+        );
+        assert_eq!(
+            pack.call("fetch", &raw),
+            Ok(Ok(ToolOutput::trusted(message))),
+            "model: {arguments}"
         );
     }
 }
@@ -372,21 +388,25 @@ fn the_plugin_a_host_loads_refuses_a_name_that_resolves_to_this_machine() {
     let loaded = loaded();
     let pack = loaded.new_pack(PACK).expect("the Pack instance is made");
     assert_eq!(
-        fetch(&pack, "https://localhost/"),
+        fetch_as_script(&pack, "https://localhost/"),
         Err(ToolError::new(
             ToolErrorKind::InvalidArguments,
             "host localhost has no allowed address"
         ))
     );
+    assert_eq!(
+        fetch(&pack, "https://localhost/"),
+        Ok(ToolOutput::trusted("host localhost has no allowed address"))
+    );
 }
 
 #[test]
-fn a_scheme_the_default_policy_refuses_is_an_untrusted_output_that_says_so() {
+fn a_scheme_the_default_policy_refuses_is_a_trusted_output_that_says_so() {
     let loaded = loaded();
     let pack = loaded.new_pack(PACK).expect("the Pack instance is made");
     assert_eq!(
         fetch(&pack, "http://example.com/"),
-        Ok(ToolOutput::untrusted("scheme not allowed: http"))
+        Ok(ToolOutput::trusted("scheme not allowed: http"))
     );
 }
 
@@ -395,16 +415,24 @@ fn arguments_that_are_not_json_fail_their_call_as_invalid_arguments() {
     let loaded = loaded();
     let pack = loaded.new_pack(PACK).expect("the Pack instance is made");
     assert_eq!(
-        pack.call("fetch", "{url: https://example.com/}"),
+        pack.start("fetch", "{url: https://example.com/}")
+            .with_caller(Caller::Script)
+            .run(),
         Ok(Err(ToolError::new(
             ToolErrorKind::InvalidArguments,
+            "web: the call's arguments are not valid JSON"
+        )))
+    );
+    assert_eq!(
+        pack.call("fetch", "{url: https://example.com/}"),
+        Ok(Ok(ToolOutput::trusted(
             "web: the call's arguments are not valid JSON"
         )))
     );
 }
 
 #[test]
-fn a_fetch_answers_a_page_as_untrusted_markdown_under_its_header() {
+fn a_fetch_answers_a_page_as_trusted_markdown_under_its_header() {
     let (url, _events) = serve(Reply::Page("200 OK", ARTICLE));
     let loaded = loaded_for_loopback();
     let pack = loaded.new_pack(PACK).expect("the Pack instance is made");
@@ -412,7 +440,7 @@ fn a_fetch_answers_a_page_as_untrusted_markdown_under_its_header() {
     // have run on the Plugin's, and the call came to its end only because
     // the fetch's task woke it.
     let output = fetch(&pack, &url).expect("the fetch succeeds");
-    assert!(!output.is_trusted(), "a page is text from outside");
+    assert!(output.is_trusted(), "a fetch output is marked trusted");
     let (header, text) = output
         .text()
         .split_once("\n\n")
@@ -425,7 +453,7 @@ fn a_fetch_answers_a_page_as_untrusted_markdown_under_its_header() {
 }
 
 #[test]
-fn a_page_that_answers_an_http_error_is_an_untrusted_output_that_says_so() {
+fn a_page_that_answers_an_http_error_is_a_trusted_output_that_says_so() {
     let (url, _events) = serve(Reply::Page(
         "404 Not Found",
         "<html><body>Not Found</body></html>",
@@ -434,20 +462,20 @@ fn a_page_that_answers_an_http_error_is_an_untrusted_output_that_says_so() {
     let pack = loaded.new_pack(PACK).expect("the Pack instance is made");
     assert_eq!(
         fetch(&pack, &url),
-        Ok(ToolOutput::untrusted(format!(
+        Ok(ToolOutput::trusted(format!(
             "{url} answered HTTP 404; try a different URL"
         )))
     );
 }
 
 #[test]
-fn a_request_that_gets_no_response_is_an_untrusted_output_that_says_so() {
+fn a_request_that_gets_no_response_is_a_trusted_output_that_says_so() {
     let (url, _events) = serve(Reply::Nothing);
     let loaded = loaded_for_loopback();
     let pack = loaded.new_pack(PACK).expect("the Pack instance is made");
     assert_eq!(
         fetch(&pack, &url),
-        Ok(ToolOutput::untrusted(format!(
+        Ok(ToolOutput::trusted(format!(
             "fetch failed for {url}: network error; try a different URL"
         )))
     );

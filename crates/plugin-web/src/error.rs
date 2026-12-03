@@ -14,12 +14,12 @@ use runvil_plugin_sdk::ToolErrorKind;
 
 /// How `call` should treat a [`FetchError`].
 ///
-/// A [`Disposition::SoftOutput`] error is returned to the model as untrusted
-/// tool text so it can try a different URL; a [`Disposition::Hard`] error aborts
-/// the call with the given [`ToolErrorKind`].
+/// A [`Disposition::SoftOutput`] error is returned to the model as trusted
+/// tool text so it can try a different URL; a [`Disposition::Hard`] error
+/// aborts the call with the given [`ToolErrorKind`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Disposition {
-    /// Returns the model-facing text as untrusted tool output.
+    /// Returns the model-facing text as trusted tool output.
     SoftOutput,
     /// Aborts the call as a failure of this kind.
     Hard(ToolErrorKind),

@@ -258,7 +258,7 @@ impl Pack for WebPack {
                             "web_fetch: full is available only to Lua",
                         ))
                     }
-                    FETCH => self.fetch.call(args).await,
+                    FETCH => self.fetch.call(args, call.model()).await,
                     DOWNLOAD => self.fetch.download(&call, &args).await,
                     SEARCH => {
                         self.search

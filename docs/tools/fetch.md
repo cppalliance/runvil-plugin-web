@@ -48,6 +48,7 @@ Article text
 
 - `url` is the final URL with fragment, default port and tracking parameters removed. The request keeps the original query.
 - `truncated` signals a cut at `max_chars` (up to 40,000 characters) or at the 8 MiB limit for flat text.
+- Without `max_chars`, a model call gets a tenth of the context window of its model, at about four characters a token: 3,200 characters for 8,000 tokens, and 40,000 for 100,000 tokens or more. A script call gets 40,000.
 - `title` is included for HTML pages when a nonempty single-line title is available.
 - `mediawiki` renders the explicit wiki article region, including lists and references. Inline footnote controls are omitted. Use web/download for the original markers.
 - `readability` gives the main HTML article as Markdown. When it kept fewer characters than the whole-page rendering, the line adds `, <kept> of <total> characters; set raw for the whole page`.

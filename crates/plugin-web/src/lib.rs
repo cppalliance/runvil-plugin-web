@@ -52,8 +52,13 @@
 //! and, when an HTML page has a nonempty title, `title:`. The outbound
 //! `GET` sends the caller's query string unchanged, and relative links
 //! in HTML resolve against the cleaned final URL unless `strip_links`
-//! drops hyperlinks. The text is cut at 40,000 characters, or at
-//! `max_chars` when the call names fewer.
+//! drops hyperlinks. The text is cut at `max_chars` characters, which is
+//! never over 40,000. A call that leaves `max_chars` out gets a tenth of
+//! the context window of the model that asked for it, at about four
+//! characters a token, so two fifths of a character per token: 3,200
+//! characters for a window of 8,000 tokens, and 40,000 for one of 100,000
+//! tokens or more. A call with no model, such as one a script makes, gets
+//! 40,000.
 //!
 //! A call fails as invalid arguments when its arguments do not match the
 //! tool's parameters, and when the fetch policy can never fetch its URL:

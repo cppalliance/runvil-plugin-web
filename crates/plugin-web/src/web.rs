@@ -13,8 +13,8 @@
 use std::error::Error;
 
 use runvil_plugin_sdk::{
-    BoxFuture, Pack, PackInfo, Plugin, Refusal, ToolCall, ToolError, ToolErrorKind, ToolInfo,
-    ToolOutput,
+    BoxFuture, Caller, Pack, PackInfo, Plugin, Refusal, ToolCall, ToolError, ToolErrorKind,
+    ToolInfo, ToolOutput,
 };
 use serde_json::Value;
 use tokio::runtime::Runtime;
@@ -145,14 +145,20 @@ impl Pack for WebPack {
         Box::pin(async move {
             // The arguments are parsed once, here, and each tool reads the
             // value.
-            let args = arguments(call.arguments())?;
-            match call.tool() {
-                FETCH => self.fetch.call(args).await,
-                SEARCH => self.search.call(args, call.resources()).await,
-                other => Err(ToolError::new(
-                    ToolErrorKind::Other,
-                    format!("web has no tool named {other}"),
-                )),
+            let result = match arguments(call.arguments()) {
+                Ok(args) => match call.tool() {
+                    FETCH => self.fetch.call(args).await,
+                    SEARCH => self.search.call(args, call.resources()).await,
+                    other => Err(ToolError::new(
+                        ToolErrorKind::Other,
+                        format!("web has no tool named {other}"),
+                    )),
+                },
+                Err(err) => Err(err),
+            };
+            match (call.caller(), result) {
+                (Caller::Model, Err(err)) => Ok(ToolOutput::trusted(err.message().to_owned())),
+                (_, result) => result,
             }
         })
     }

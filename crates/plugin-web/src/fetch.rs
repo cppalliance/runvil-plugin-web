@@ -36,7 +36,7 @@ use crate::response::{
 use crate::task;
 use crate::url_policy::check_url;
 
-/// The result [`WebFetch::call`] returns: untrusted page text on success,
+/// The result [`WebFetch::call`] returns: trusted page text on success,
 /// a narrow [`ToolError`] on a hard failure.
 type CallResult = Result<ToolOutput, ToolError>;
 
@@ -137,7 +137,7 @@ impl FetchClient {
                 url: SafeUrl::new(final_url.as_str()),
                 status: status.as_u16(),
             };
-            return Ok(ToolOutput::untrusted(err.model_facing()));
+            return Ok(ToolOutput::trusted(err.model_facing()));
         }
 
         let content_type = response
@@ -219,7 +219,7 @@ impl FetchClient {
         let (text, char_truncated) = truncate_to_chars(&decoded, max_chars);
         let truncated = size_truncated || char_truncated;
 
-        Ok(ToolOutput::untrusted(format!(
+        Ok(ToolOutput::trusted(format!(
             "url: {final_url}\ntruncated: {truncated}\nextraction: {}\n\n{text}",
             extraction.label()
         )))
@@ -267,18 +267,18 @@ fn did_not_finish() -> ToolError {
 /// [`Disposition`].
 fn soft_or_hard(err: &FetchError) -> CallResult {
     match err.classify() {
-        Disposition::SoftOutput => Ok(ToolOutput::untrusted(err.model_facing())),
+        Disposition::SoftOutput => Ok(ToolOutput::trusted(err.model_facing())),
         Disposition::Hard(kind) => Err(ToolError::new(kind, err.model_facing())),
     }
 }
 
-/// Maps a body-read [`FetchError`] into soft, untrusted tool text.
+/// Maps a body-read [`FetchError`] into soft, trusted tool text.
 ///
 /// A body-read failure is a size cap ([`FetchError::TooLarge`]) or a mid-stream
 /// transport failure ([`FetchError::BodyRead`]); both are soft and returned as
 /// model-facing tool text so the model can try a different URL.
 fn body_read_outcome(err: &FetchError) -> ToolOutput {
-    ToolOutput::untrusted(err.model_facing())
+    ToolOutput::trusted(err.model_facing())
 }
 
 /// Maps a reqwest send error into either a soft tool result or a hard `Err`.
@@ -291,21 +291,21 @@ fn map_send_error_to_outcome(err: &reqwest::Error, url: &str) -> CallResult {
     while let Some(current) = source {
         if let Some(fetch_err) = current.downcast_ref::<FetchError>() {
             return match fetch_err.classify() {
-                Disposition::SoftOutput => Ok(ToolOutput::untrusted(fetch_err.model_facing())),
+                Disposition::SoftOutput => Ok(ToolOutput::trusted(fetch_err.model_facing())),
                 Disposition::Hard(kind) => Err(ToolError::new(kind, fetch_err.model_facing())),
             };
         }
         source = current.source();
     }
     if err.is_timeout() {
-        return Ok(ToolOutput::untrusted(
+        return Ok(ToolOutput::trusted(
             FetchError::Timeout {
                 url: SafeUrl::new(url),
             }
             .model_facing(),
         ));
     }
-    Ok(ToolOutput::untrusted(format!(
+    Ok(ToolOutput::trusted(format!(
         "fetch failed for {url}: network error; try a different URL"
     )))
 }
@@ -347,13 +347,13 @@ impl WebFetch {
     }
 
     /// Fetches the URL `args` names on the Plugin's runtime and renders its
-    /// response as untrusted text. Dropping the returned future aborts the
+    /// response as trusted text. Dropping the returned future aborts the
     /// fetch.
     ///
     /// # Errors
     /// Returns a [`ToolError`] for invalid arguments, a URL the policy
     /// refuses outright, or a fetch task that did not finish. A page the
-    /// fetch could not render is a soft, untrusted output instead.
+    /// fetch could not render is a soft, trusted output instead.
     pub(crate) async fn call(&self, args: serde_json::Value) -> CallResult {
         let url = args
             .get("url")

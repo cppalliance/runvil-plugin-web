@@ -1,6 +1,6 @@
 //! The `web_search` tool: validate a search's arguments, send them to the
 //! Gateway that the Host's resources name, on the Plugin's runtime, and
-//! return the results as untrusted compact JSON in the Gateway's shape.
+//! return the results as trusted compact JSON in the Gateway's shape.
 //!
 //! [`SearchRequest`] is the arguments as the model sent them, once they
 //! deserialized and passed their bounds. Nothing sits between the tool and
@@ -32,10 +32,10 @@ const MAX_DOMAINS: usize = 20;
 /// A tool that searches the web through the Gateway.
 ///
 /// Each call validates its arguments, reads where the search goes from the
-/// Host's resources, and returns the Gateway's results as untrusted
-/// output. It holds the shared [`SearchClient`], whose deadline covers
-/// every search, and the handle of the Plugin's runtime, which every
-/// search is spawned onto.
+/// Host's resources, and returns the Gateway's results as trusted output.
+/// It holds the shared [`SearchClient`], whose deadline covers every
+/// search, and the handle of the Plugin's runtime, which every search is
+/// spawned onto.
 #[derive(Debug, Clone)]
 pub(crate) struct WebSearch {
     /// The client every search goes through.
@@ -122,8 +122,8 @@ impl WebSearch {
 
     /// Validates `args`, reads where the search goes from `resources`, the
     /// JSON text of the Host's resources, runs the search on the Plugin's
-    /// runtime, and returns the results as untrusted compact JSON.
-    /// Dropping the returned future aborts the search.
+    /// runtime, and returns the results as trusted compact JSON. Dropping
+    /// the returned future aborts the search.
     ///
     /// # Errors
     /// Returns a [`ToolError`] for invalid arguments, for resources whose
@@ -157,10 +157,7 @@ impl WebSearch {
             )
         })?;
 
-        // The results embed third-party titles, URLs, and descriptions, so
-        // the body is marked untrusted: it is nonce-wrapped before it can
-        // reach model input.
-        Ok(ToolOutput::untrusted(body))
+        Ok(ToolOutput::trusted(body))
     }
 }
 

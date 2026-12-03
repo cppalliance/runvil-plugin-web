@@ -49,12 +49,13 @@
 //! port outside the policy, has an IP address for its host, or resolves
 //! to no address the policy allows. A call whose fetch task panics, or
 //! whose page makes the rendering panic, fails with `web_fetch: the fetch
-//! task did not finish`. Anything else that goes wrong is a trusted
-//! output that says so, such as an HTTP error status, a timeout, a
-//! refused redirect, a body over the size cap, or a type the tool does
-//! not render. The model reads it and can try another URL. On a model
-//! call, every failure above is also returned as trusted output with its
-//! message; on a script call, it is returned as a `ToolError`.
+//! task did not finish`. Anything else that goes wrong is a soft failure
+//! returned as trusted output for both callers, such as an HTTP error
+//! status, a timeout, a refused redirect, a body over the size cap, or a
+//! type the tool does not render. For hard failures represented by
+//! `ToolError` (invalid arguments, policy-refused URLs, or a panicked
+//! fetch task), a model call receives the error message as trusted
+//! output, while a script call receives the `ToolError`.
 //!
 //! # The fetch policy
 //!

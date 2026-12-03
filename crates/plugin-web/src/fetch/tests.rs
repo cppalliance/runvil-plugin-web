@@ -27,7 +27,7 @@ use runvil_plugin_sdk::BoxFuture;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::runtime::Handle;
 
-use super::{FetchClient, WebFetch, on_blocking_thread};
+use super::{FetchClient, WebFetch, default_max_chars, on_blocking_thread, parse_max_chars};
 use crate::config::{FetchConfig, FetchConfigBuilder};
 use crate::resolver::Lookup;
 
@@ -501,7 +501,7 @@ async fn a_fetch_whose_call_is_dropped_aborts_its_spawned_task() {
     let tool = loopback_tool(port);
     let url = format!("http://localhost:{port}/hold");
 
-    let call = tool.call(serde_json::json!({ "url": url }));
+    let call = tool.call(serde_json::json!({ "url": url }), None);
     tokio::select! {
         result = call => panic!("the held fetch must not finish: {result:?}"),
         requested = requested_rx => requested.expect("the server saw the request"),
@@ -543,7 +543,7 @@ async fn fetch_preserves_outbound_query_and_cleans_the_url_header() {
     let tool = loopback_tool(port);
     let mixed_url = format!("http://localhost:{port}/item?utm_source=brave&srsltid=xyz&id=42#top");
     let out = tool
-        .call(serde_json::json!({ "url": mixed_url }))
+        .call(serde_json::json!({ "url": mixed_url }), None)
         .await
         .expect("fetch with tracking and non-tracking query parameters succeeds")
         .text()
@@ -557,7 +557,7 @@ async fn fetch_preserves_outbound_query_and_cleans_the_url_header() {
 
     let trackers_only_url = format!("http://localhost:{port}/item?UTM_MEDIUM=cpc&msclkid=99");
     let out_clean = tool
-        .call(serde_json::json!({ "url": trackers_only_url }))
+        .call(serde_json::json!({ "url": trackers_only_url }), None)
         .await
         .expect("fetch with tracking-only query parameters succeeds")
         .text()
@@ -630,7 +630,10 @@ async fn redirect_with_tracking_params_and_fragment_cleans_the_url_header() {
 
     let tool = loopback_tool(port);
     let out = tool
-        .call(serde_json::json!({ "url": format!("http://localhost:{port}/start") }))
+        .call(
+            serde_json::json!({ "url": format!("http://localhost:{port}/start") }),
+            None,
+        )
         .await
         .expect("302 redirect to loopback target succeeds")
         .text()
@@ -654,6 +657,57 @@ async fn redirect_with_tracking_params_and_fragment_cleans_the_url_header() {
         "got: {body}"
     );
     assert!(body.contains("(#part)"), "got: {body}");
+}
+
+#[test]
+fn a_call_that_leaves_max_chars_out_gets_two_fifths_of_a_char_per_token_of_its_models_context() {
+    let ceiling = 40_000;
+    let model = |context: &str| format!(r#"{{"name":"m","context":{context},"thinking":"never"}}"#);
+
+    assert_eq!(default_max_chars(Some(&model("8000")), ceiling), 3_200);
+    assert_eq!(default_max_chars(Some(&model("32768")), ceiling), 13_107);
+    assert_eq!(default_max_chars(Some(&model("100000")), ceiling), ceiling);
+    assert_eq!(default_max_chars(Some(&model("1000000")), ceiling), ceiling);
+    assert_eq!(
+        default_max_chars(Some(&model("18446744073709551615")), ceiling),
+        ceiling
+    );
+    assert_eq!(default_max_chars(Some(&model("1")), ceiling), 1);
+}
+
+#[test]
+fn a_call_with_no_model_or_no_usable_context_gets_the_ceiling() {
+    let ceiling = 40_000;
+    for model in [
+        None,
+        Some(""),
+        Some("not json"),
+        Some("{}"),
+        Some(r#"{"context":0}"#),
+        Some(r#"{"context":-8000}"#),
+        Some(r#"{"context":8000.5}"#),
+        Some(r#"{"context":"8000"}"#),
+        Some(r#"{"context":null}"#),
+    ] {
+        assert_eq!(
+            default_max_chars(model, ceiling),
+            ceiling,
+            "model: {model:?}"
+        );
+    }
+}
+
+#[test]
+fn a_max_chars_the_call_names_wins_over_the_default_up_to_the_ceiling() {
+    let parse = |args: serde_json::Value| {
+        parse_max_chars(&args, 40_000, 3_200).expect("the arguments are valid")
+    };
+
+    assert_eq!(parse(serde_json::json!({})), 3_200);
+    assert_eq!(parse(serde_json::json!({ "max_chars": null })), 3_200);
+    assert_eq!(parse(serde_json::json!({ "max_chars": 20_000 })), 20_000);
+    assert_eq!(parse(serde_json::json!({ "max_chars": 100 })), 100);
+    assert_eq!(parse(serde_json::json!({ "max_chars": 1_000_000 })), 40_000);
 }
 
 #[path = "tests-body.rs"]

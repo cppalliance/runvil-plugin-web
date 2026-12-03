@@ -147,7 +147,7 @@ impl Pack for WebPack {
             // value.
             let result = match arguments(call.arguments()) {
                 Ok(args) => match call.tool() {
-                    FETCH => self.fetch.call(args).await,
+                    FETCH => self.fetch.call(args, call.model()).await,
                     SEARCH => self.search.call(args, call.resources()).await,
                     other => Err(ToolError::new(
                         ToolErrorKind::Other,

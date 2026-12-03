@@ -298,7 +298,7 @@ fn the_fetch_tools_schema_is_the_one_a_model_reads_under_the_default_policy() {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 40_000,
-                    "description": "Maximum number of characters of text to return for this call. Clamped to the configured ceiling. Longer text is truncated on a character boundary and the result is flagged as truncated."
+                    "description": "Maximum number of characters of text to return for this call. Clamped to the configured ceiling. Defaults to a tenth of the model's context window, at about four characters a token, up to that ceiling. Longer text is truncated on a character boundary and the result is flagged as truncated."
                 },
                 "raw": {
                     "type": "boolean",
@@ -450,6 +450,57 @@ fn a_fetch_answers_a_page_as_trusted_markdown_under_its_header() {
         format!("url: {url}\ntruncated: false\nextraction: readability")
     );
     assert!(text.contains("first substantial paragraph"), "{text}");
+}
+
+/// The length of the text under the header of a fetch's output, and
+/// whether the header says it was cut.
+fn text_chars(output: &ToolOutput) -> (usize, bool) {
+    let (header, text) = output
+        .text()
+        .split_once("\n\n")
+        .expect("a blank line ends the header");
+    (text.chars().count(), header.contains("truncated: true"))
+}
+
+/// A call that leaves `max_chars` out is cut to fit the model that asked
+/// for it, which the Host lends with the call, so a model with a small
+/// window gets less than one with a large window or a script.
+#[test]
+fn a_fetch_that_leaves_max_chars_out_fits_the_context_of_the_model_that_asked() {
+    let page: &'static str = format!(
+        "<html><body><article><h1>Long</h1>{}</article></body></html>",
+        "<p>A sentence of the long article that a model asked to read.</p>".repeat(500)
+    )
+    .leak();
+    // Each server answers one connection, so each call gets its own.
+    let url = || serve(Reply::Page("200 OK", page)).0;
+    let loaded = loaded_for_loopback();
+    let pack = loaded.new_pack(PACK).expect("the Pack instance is made");
+    let call = |mut arguments: Value, model: Option<&str>| {
+        arguments["url"] = Value::String(url());
+        let call = pack.start("fetch", &arguments.to_string());
+        let call = match model {
+            Some(model) => call.with_model(model),
+            None => call.with_caller(Caller::Script),
+        };
+        let output = call
+            .run()
+            .expect("the call follows the contract")
+            .expect("the fetch succeeds");
+        text_chars(&output)
+    };
+    let small =
+        r#"{"server":"s","name":"small","description":"","context":8000,"thinking":"never"}"#;
+    let large =
+        r#"{"server":"s","name":"large","description":"","context":1000000,"thinking":"never"}"#;
+
+    assert_eq!(call(json!({}), Some(small)), (3_200, true));
+    assert_eq!(call(json!({}), Some(large)), (LOOPBACK_MAX_CHARS, true));
+    assert_eq!(call(json!({}), None), (LOOPBACK_MAX_CHARS, true));
+    assert_eq!(
+        call(json!({ "max_chars": 5_000 }), Some(small)),
+        (5_000, true)
+    );
 }
 
 #[test]

@@ -226,7 +226,10 @@ pub(crate) fn extract_html(
     if article_chars >= MIN_ARTICLE_CHARS && article_chars * MIN_ARTICLE_SHARE >= page_chars {
         return (article_markdown, Extraction::Readability);
     }
-    if page_chars == 0 || (article_chars > 0 && page_chars > max_chars) {
+    // The fetch cuts the markdown as it is, untrimmed, so the fit is
+    // checked the same way.
+    let (_, page_is_cut) = truncate_to_chars(&page_markdown, max_chars);
+    if page_chars == 0 || (article_chars > 0 && page_is_cut) {
         return (article_markdown, Extraction::Readability);
     }
     (page_markdown, Extraction::RawHtml)
@@ -851,7 +854,7 @@ mod tests {
     fn a_short_article_stays_the_result_when_the_whole_page_is_over_max_chars() {
         let html = article_beside_a_list(5, 100);
         let (page, _mode) = extract_html(&html, None, true);
-        let page_chars = page.trim().chars().count();
+        let page_chars = page.chars().count();
 
         let (fits, mode) = super::extract_html(&html, None, false, page_chars);
         assert_eq!(mode, Extraction::RawHtml, "got: {fits}");
@@ -859,6 +862,29 @@ mod tests {
         let (markdown, mode) = super::extract_html(&html, None, false, page_chars - 1);
         assert_eq!(mode, Extraction::Readability, "got: {markdown}");
         assert!(!markdown.contains("Story number"), "got: {markdown}");
+    }
+
+    #[test]
+    fn whitespace_the_trim_drops_still_counts_toward_max_chars() {
+        let html = article_beside_a_list(5, 100)
+            .replacen("<title>T</title>", "", 1)
+            .replacen(
+                "<body>",
+                &format!("<body><p>{}</p>", "&nbsp;".repeat(2_000)),
+                1,
+            );
+        let (page, _mode) = extract_html(&html, None, true);
+        let page_chars = page.chars().count();
+        assert!(
+            page.trim().chars().count() + 2_000 <= page_chars,
+            "got: {page:?}"
+        );
+
+        let (fits, mode) = super::extract_html(&html, None, false, page_chars);
+        assert_eq!(mode, Extraction::RawHtml, "got: {fits}");
+
+        let (markdown, mode) = super::extract_html(&html, None, false, page_chars - 1);
+        assert_eq!(mode, Extraction::Readability, "got: {markdown}");
     }
 
     #[test]

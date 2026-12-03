@@ -195,6 +195,27 @@ async fn topics() -> Html<String> {
     ))
 }
 
+/// The short article and menu of [`archive`], short enough to fit the
+/// default `max_chars` once trimmed, under 39,000 leading nonbreaking
+/// spaces that push the untrimmed page over it.
+async fn padded() -> Html<String> {
+    let mut menu = String::new();
+    for i in 0..100 {
+        write!(
+            menu,
+            r#"<li><a href="/archive/{i}">Archive entry number {i}</a></li>"#
+        )
+        .expect("writing to a String cannot fail");
+    }
+    let padding = "&nbsp;".repeat(39_000);
+    let prose =
+        "<p>The article a reader came for, which says one thing in plain words.</p>".repeat(3);
+    Html(format!(
+        "<html><head></head><body><p>{padding}</p><nav><ul>{menu}</ul></nav>\
+         <article><h1>The article</h1>{prose}</article></body></html>"
+    ))
+}
+
 async fn gzip_bomb() -> impl IntoResponse {
     let raw = "A".repeat(200_000);
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
@@ -348,6 +369,7 @@ async fn spawn_server() -> (u16, Arc<AtomicUsize>) {
         .route("/unicode", get(unicode))
         .route("/large", get(large))
         .route("/archive", get(archive))
+        .route("/padded", get(padded))
         .route("/topics", get(topics))
         .route("/gzip", get(gzip_bomb))
         .route("/liar", get(liar_content_length))

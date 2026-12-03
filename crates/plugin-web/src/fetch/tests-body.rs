@@ -139,6 +139,32 @@ async fn a_page_with_no_article_over_max_chars_returns_the_cut_whole_page() {
     assert!(body.contains("Forum topic number 0"), "got: {body}");
 }
 
+/// Trimmed, the whole page fits the default `max_chars`, but the fetch cuts
+/// it untrimmed, and its leading spaces alone fill the cut.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_short_article_under_leading_spaces_is_returned_when_they_push_the_page_over() {
+    let (port, _hits) = spawn_server().await;
+    let tool = loopback_tool(port);
+    let url = format!("http://localhost:{port}/padded");
+
+    let out = tool
+        .call(serde_json::json!({ "url": url }))
+        .await
+        .expect("a padded fetch must succeed")
+        .text()
+        .to_owned();
+    let (header, body) = split_header(&out);
+
+    assert!(
+        header.contains("extraction: readability") && header.contains("truncated: false"),
+        "got: {header}"
+    );
+    assert!(
+        body.contains("The article a reader came for"),
+        "got: {body}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn text_over_max_chars_is_truncated_on_char_boundary() {
     let (port, _hits) = spawn_server().await;

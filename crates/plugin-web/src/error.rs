@@ -150,6 +150,13 @@ pub(crate) enum FetchError {
         limit: usize,
     },
 
+    /// The HTML page nests elements too deeply to render.
+    #[error("the HTML of {url} nests elements more than {limit} levels deep, which is the limit; try a different URL", limit = crate::html_tree::MAX_DEPTH)]
+    TooDeep {
+        /// The URL whose page nests too deeply.
+        url: SafeUrl,
+    },
+
     /// Reading the response body failed mid-stream.
     #[error("the response body from {url} could not be read; try again or use a different URL")]
     BodyRead {
@@ -248,6 +255,7 @@ impl FetchError {
             | FetchError::NoContentType { .. }
             | FetchError::Timeout { .. }
             | FetchError::TooLarge { .. }
+            | FetchError::TooDeep { .. }
             | FetchError::BodyRead { .. }
             | FetchError::Undecodable { .. }
             | FetchError::Dns { .. }
@@ -318,7 +326,7 @@ mod tests {
     #[test]
     fn disposition_table() {
         let parse = url::Url::parse("not a url").expect_err("must fail to parse");
-        let soft: [FetchError; 9] = [
+        let soft: [FetchError; 10] = [
             FetchError::HttpStatus {
                 url: SafeUrl::new("https://u/"),
                 status: 404,
@@ -336,6 +344,9 @@ mod tests {
             FetchError::TooLarge {
                 url: SafeUrl::new("https://u/"),
                 limit: 100,
+            },
+            FetchError::TooDeep {
+                url: SafeUrl::new("https://u/"),
             },
             FetchError::Undecodable {
                 url: SafeUrl::new("https://u/"),

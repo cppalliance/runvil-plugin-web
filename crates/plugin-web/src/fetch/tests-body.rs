@@ -165,6 +165,28 @@ async fn a_short_article_under_leading_spaces_is_returned_when_they_push_the_pag
     );
 }
 
+/// Without the limit, each of these fetches aborts the process.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_nested_too_deeply_is_refused_with_and_without_raw() {
+    let (port, _hits) = spawn_server().await;
+    let tool = loopback_tool(port);
+
+    let url = format!("http://localhost:{port}/deep");
+    for raw in [true, false] {
+        let result = tool
+            .call(serde_json::json!({ "url": url, "raw": raw }))
+            .await
+            .expect("a page nested too deeply is a soft return")
+            .text()
+            .to_owned();
+
+        assert!(
+            result.contains("more than 256 levels deep"),
+            "raw: {raw}, got: {result}"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn text_over_max_chars_is_truncated_on_char_boundary() {
     let (port, _hits) = spawn_server().await;

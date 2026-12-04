@@ -188,8 +188,13 @@ impl FetchClient {
                 let rendering = on_blocking_thread(move || {
                     extract_html(&decoded, Some(&base_url), raw, max_chars)
                 });
-                let Some((markdown, extraction)) = rendering.await else {
+                let Some(rendered) = rendering.await else {
                     return Err(did_not_finish());
+                };
+                let Ok((markdown, extraction)) = rendered else {
+                    return soft_or_hard(&FetchError::TooDeep {
+                        url: SafeUrl::new(final_url.as_str()),
+                    });
                 };
                 (markdown, extraction, false)
             }

@@ -255,6 +255,7 @@ mod config;
 mod error;
 mod fetch;
 mod gateway;
+mod html_tree;
 #[cfg(test)]
 mod mock_gateway;
 mod redirect;

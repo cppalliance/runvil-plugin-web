@@ -336,7 +336,7 @@ impl WebFetch {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": ceiling,
-                    "description": "Maximum number of characters of text to return for this call. Clamped to the configured ceiling. Longer text is truncated on a character boundary and the result is flagged as truncated."
+                    "description": "Maximum number of characters of text to return for this call. Clamped to the configured ceiling. Defaults to a tenth of the model's context window, at about four characters a token, up to that ceiling. Longer text is truncated on a character boundary and the result is flagged as truncated."
                 },
                 "raw": {
                     "type": "boolean",
@@ -355,7 +355,7 @@ impl WebFetch {
     /// Returns a [`ToolError`] for invalid arguments, a URL the policy
     /// refuses outright, or a fetch task that did not finish. A page the
     /// fetch could not render is a soft, trusted output instead.
-    pub(crate) async fn call(&self, args: serde_json::Value) -> CallResult {
+    pub(crate) async fn call(&self, args: serde_json::Value, model: Option<&str>) -> CallResult {
         let url = args
             .get("url")
             .and_then(serde_json::Value::as_str)
@@ -367,8 +367,9 @@ impl WebFetch {
             })?;
 
         // A per-call `max_chars` is clamped to the configured ceiling; absent,
-        // the ceiling itself applies.
-        let max_chars = parse_max_chars(&args, self.client.config.max_chars())?;
+        // the default for the calling model applies.
+        let ceiling = self.client.config.max_chars();
+        let max_chars = parse_max_chars(&args, ceiling, default_max_chars(model, ceiling))?;
 
         let raw = parse_raw(&args)?;
 
@@ -387,17 +388,43 @@ impl WebFetch {
     }
 }
 
-/// Parses the optional `max_chars` argument, clamped to `ceiling`.
+/// The `max_chars` a call that leaves it out gets: a tenth of the calling
+/// model's context window, at about four characters a token, so two fifths
+/// of a character per token, and never over `ceiling`. `model` is the JSON
+/// text [`ToolCall::model`] lends, and a call with no model, as from a
+/// script, or with no positive whole `context` in it, gets `ceiling`.
+///
+/// [`ToolCall::model`]: runvil_plugin_sdk::ToolCall::model
+fn default_max_chars(model: Option<&str>, ceiling: usize) -> usize {
+    let context = model
+        .and_then(|model| serde_json::from_str::<serde_json::Value>(model).ok())
+        .and_then(|model| model.get("context")?.as_u64())
+        .filter(|context| *context > 0);
+    let Some(context) = context else {
+        return ceiling;
+    };
+    let chars = context.saturating_mul(2) / 5;
+    usize::try_from(chars)
+        .unwrap_or(usize::MAX)
+        .clamp(1, ceiling)
+}
+
+/// Parses the optional `max_chars` argument, clamped to `ceiling`, and
+/// `default` when the call leaves it out.
 ///
 /// # Errors
 /// Returns an invalid-arguments [`ToolError`] if `max_chars` is present but is
 /// not a positive integer.
-fn parse_max_chars(args: &serde_json::Value, ceiling: usize) -> Result<usize, ToolError> {
+fn parse_max_chars(
+    args: &serde_json::Value,
+    ceiling: usize,
+    default: usize,
+) -> Result<usize, ToolError> {
     let Some(value) = args.get("max_chars") else {
-        return Ok(ceiling);
+        return Ok(default);
     };
     if value.is_null() {
-        return Ok(ceiling);
+        return Ok(default);
     }
     let n = value.as_u64().filter(|n| *n >= 1).ok_or_else(|| {
         ToolError::new(

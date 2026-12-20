@@ -21,6 +21,7 @@
 use std::sync::Arc;
 
 use reqwest::header::CONTENT_TYPE;
+use runvil_client::clean_web_url;
 use runvil_plugin_sdk::{ToolError, ToolErrorKind, ToolOutput};
 use tokio::runtime::Handle;
 use url::Url;
@@ -129,7 +130,11 @@ impl FetchClient {
             Err(err) => return map_send_error_to_outcome(&err, url.as_str()),
         };
 
-        let final_url = response.url().clone();
+        // Clean after the exchange so the outbound GET sends the caller's full
+        // query string, while the `url:` header and relative-link base drop
+        // redirect fragments, default ports, and tracking parameters.
+        let mut final_url = response.url().clone();
+        clean_web_url(&mut final_url);
 
         let status = response.status();
         if !status.is_success() {

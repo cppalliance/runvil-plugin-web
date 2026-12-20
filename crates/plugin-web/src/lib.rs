@@ -39,9 +39,13 @@
 //! declares none.
 //!
 //! The answer is trusted output: three header lines, then a blank line,
-//! then the text. The header lines are `url:`, the URL the text came
-//! from once every redirect was followed, `truncated:`, and
-//! `extraction:`, how the text was made. The text is cut at 40,000
+//! then the text. The header lines are `url:`, the final URL after
+//! redirects cleaned by [`runvil_client::clean_web_url`] (which removes
+//! `#fragment`, default `http:80` and `https:443` ports, and tracking
+//! query parameters while keeping other query parameters); `truncated:`;
+//! and `extraction:`, how the text was made. The outbound `GET` sends
+//! the caller's query string unchanged, and relative links in HTML
+//! resolve against the cleaned final URL. The text is cut at 40,000
 //! characters, or at `max_chars` when the call names fewer.
 //!
 //! A call fails as invalid arguments when its arguments do not match the
@@ -101,9 +105,13 @@
 //! path, the client validates two-letter ASCII country codes, two- or
 //! three-letter ASCII language codes, and multi-label domain names
 //! before acquiring a rate-limit slot, cleans HTML markup and character
-//! references, strips tracking query parameters (`utm_*`, `fbclid`,
-//! `gclid`, `mc_cid`, `mc_eid`), filters domains, and keeps at most two
-//! results per host.
+//! references, caps titles at 512 characters, descriptions at 2,048
+//! characters, and `extra_snippets` at 3 snippets of 600 characters
+//! each, canonicalizes result URLs with [`runvil_client::clean_web_url`]
+//! (removing `#fragment`, default ports, and tracking query parameters
+//! such as `utm_*`, `fbclid`, `gclid`, and `srsltid`), deduplicates
+//! identical cleaned URLs, filters domains, and keeps at most two
+//! results per host (grouping `www.` with its bare host).
 //!
 //! The answer is trusted output: compact JSON holding an object with the
 //! normalized `query` and a `results` array. Each result has a `title`,

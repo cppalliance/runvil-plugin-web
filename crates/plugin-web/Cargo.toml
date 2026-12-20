@@ -15,8 +15,8 @@ crate-type = ["cdylib", "rlib"]
 # The Plugin contract's safe layer: the `Plugin` and `Pack` traits, what a
 # tool call is lent, and the entry point.
 runvil-plugin-sdk.workspace = true
-# The web search client, its `runvil/web-search` resource entry, and its
-# request and result types.
+# The web search client, its `runvil/web-search` resource entry, its
+# request and result types, and `clean_web_url`.
 runvil-client.workspace = true
 # The HTTP client every fetch goes through.
 reqwest.workspace = true

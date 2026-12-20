@@ -410,33 +410,47 @@ fn a_model_call_maps_invalid_arguments_and_backend_errors_to_trusted_output() {
 /// a mock Brave server receives.
 type BraveSeen = Arc<Mutex<Vec<(Option<String>, HashMap<String, String>, Instant)>>>;
 
-/// Canned Brave Web Search response with markup, entities, tracking query
-/// parameters, and three hits on one host so `max_per_host = 2` fires.
+/// Canned Brave Web Search response with markup, entities, fragments,
+/// default ports, tracking query parameters, a duplicate canonical URL,
+/// five snippets (one over 600 characters), and three distinct hits across
+/// `www.` and bare hostnames so `max_per_host = 2` fires.
 fn brave_reply() -> Value {
+    let long_snippet = format!("<em>Zero</em>-cost {}", "x".repeat(650));
     json!({
         "web": {
             "results": [
                 {
                     "title": "<b>Rust</b> &amp; <em>Safety</em>",
-                    "url": "https://www.rust-lang.org/learn?utm_source=brave&keep=1&fbclid=abc",
+                    "url": "https://www.rust-lang.org:443/learn?utm_source=brave&keep=1&fbclid=abc&srsltid=s1#getting-started",
                     "description": "Fast &mdash; reliable.",
                     "age": "2 days ago",
-                    "extra_snippets": ["<em>Zero</em>-cost."]
+                    "extra_snippets": [
+                        long_snippet,
+                        "Second.",
+                        "Third.",
+                        "Fourth dropped.",
+                        "Fifth dropped."
+                    ]
+                },
+                {
+                    "title": "Duplicate Learn Link",
+                    "url": "https://www.rust-lang.org/learn?keep=1&msclkid=dup#other-anchor",
+                    "description": "Same canonical URL; deduplicated before host cap."
                 },
                 {
                     "title": "Rust Tools",
-                    "url": "https://www.rust-lang.org/tools?gclid=xyz",
+                    "url": "https://rust-lang.org/tools?gclid=xyz#install",
                     "description": "Toolchain.",
                     "profile": { "name": "<b>Official Rust</b>" }
                 },
                 {
                     "title": "Rust Community",
                     "url": "https://www.rust-lang.org/community",
-                    "description": "Third hit on same host."
+                    "description": "Third distinct hit in rust-lang.org host group."
                 },
                 {
                     "title": "Docs.rs",
-                    "url": "https://docs.rs/tokio?utm_medium=referral",
+                    "url": "https://docs.rs/tokio?utm_medium=referral#modules",
                     "description": "Crate docs."
                 }
             ]
@@ -588,14 +602,30 @@ fn a_direct_brave_search_cleans_results_caps_per_host_and_checks_brave_arguments
     assert_eq!(
         results.len(),
         3,
-        "max_per_host = 2 drops the third www.rust-lang.org hit"
+        "duplicate URL is dropped first, then max_per_host = 2 groups www.rust-lang.org with rust-lang.org"
     );
     assert_eq!(results[0]["title"], "Rust & Safety");
     assert_eq!(results[0]["url"], "https://www.rust-lang.org/learn?keep=1");
     assert_eq!(results[0]["description"], "Fast \u{2014} reliable.");
     assert_eq!(results[0]["site_name"], "rust-lang.org");
-    assert_eq!(results[0]["extra_snippets"], json!(["Zero-cost."]));
-    assert_eq!(results[1]["url"], "https://www.rust-lang.org/tools");
+    let snippets = results[0]["extra_snippets"]
+        .as_array()
+        .expect("extra_snippets array");
+    assert_eq!(snippets.len(), 3, "MAX_SNIPPETS caps extra_snippets at 3");
+    assert_eq!(
+        snippets[0].as_str().expect("first snippet").chars().count(),
+        600,
+        "each snippet is capped at 600 characters"
+    );
+    assert!(
+        snippets[0]
+            .as_str()
+            .expect("first snippet")
+            .starts_with("Zero-cost ")
+    );
+    assert_eq!(snippets[1], "Second.");
+    assert_eq!(snippets[2], "Third.");
+    assert_eq!(results[1]["url"], "https://rust-lang.org/tools");
     assert_eq!(results[1]["site_name"], "Official Rust");
     assert_eq!(results[2]["url"], "https://docs.rs/tokio");
     assert_eq!(results[2]["site_name"], "docs.rs");

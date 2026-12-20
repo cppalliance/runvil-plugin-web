@@ -1,6 +1,7 @@
 //! Fixtures and tool info tests for [`WebFetch`]: the loopback article,
 //! table, and JSON pages, the injected [`Lookup`] map, the mock servers
-//! and their routes, and the loopback policy builders, plus the abort of
+//! and their routes, and the loopback policy builders, plus provenance
+//! `url:` header cleaning across direct queries and redirects, the abort of
 //! a dropped call's fetch, and the thread that blocking work runs on. The
 //! policy tests (redirects, credentials, URL admission, status codes) and
 //! the body tests (size caps, truncation, content types, charsets) sit in
@@ -510,6 +511,149 @@ async fn a_fetch_whose_call_is_dropped_aborts_its_spawned_task() {
         .await
         .expect("dropping the call aborts the fetch task, which closes its connection")
         .expect("the server reports the hang-up");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fetch_preserves_outbound_query_and_cleans_the_url_header() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("binding a loopback listener must succeed");
+    let port = listener.local_addr().expect("local addr").port();
+    let seen_queries: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&seen_queries);
+    let app = Router::new().route(
+        "/item",
+        get(move |uri: axum::http::Uri| {
+            let captured = Arc::clone(&captured);
+            async move {
+                captured
+                    .lock()
+                    .expect("query capture mutex is healthy")
+                    .push(uri.query().map(str::to_owned));
+                Html(ARTICLE_HTML)
+            }
+        }),
+    );
+    tokio::spawn(async move {
+        axum::serve(listener, app)
+            .await
+            .expect("the loopback query server must serve");
+    });
+
+    let tool = loopback_tool(port);
+    let mixed_url = format!("http://localhost:{port}/item?utm_source=brave&srsltid=xyz&id=42#top");
+    let out = tool
+        .call(serde_json::json!({ "url": mixed_url }))
+        .await
+        .expect("fetch with tracking and non-tracking query parameters succeeds")
+        .text()
+        .to_owned();
+    let (header, _body) = split_header(&out);
+    assert_eq!(
+        header.lines().next(),
+        Some(format!("url: http://localhost:{port}/item?id=42").as_str()),
+        "got: {header}"
+    );
+
+    let trackers_only_url = format!("http://localhost:{port}/item?UTM_MEDIUM=cpc&msclkid=99");
+    let out_clean = tool
+        .call(serde_json::json!({ "url": trackers_only_url }))
+        .await
+        .expect("fetch with tracking-only query parameters succeeds")
+        .text()
+        .to_owned();
+    let (header_clean, _body_clean) = split_header(&out_clean);
+    assert_eq!(
+        header_clean.lines().next(),
+        Some(format!("url: http://localhost:{port}/item").as_str()),
+        "got: {header_clean}"
+    );
+
+    let recorded = seen_queries
+        .lock()
+        .expect("query capture mutex is healthy")
+        .clone();
+    assert_eq!(
+        recorded,
+        vec![
+            Some("utm_source=brave&srsltid=xyz&id=42".to_owned()),
+            Some("UTM_MEDIUM=cpc&msclkid=99".to_owned()),
+        ],
+        "the outbound GET keeps the full query string untouched"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn redirect_with_tracking_params_and_fragment_cleans_the_url_header() {
+    const TARGET_HTML: &str = "<html><body><article><h1>Redirected</h1>\
+        <p>This paragraph is long enough for readability to keep the article body \
+           when rendering the redirected target document to markdown.</p>\
+        <p>A second substantial paragraph keeps the extracted article well above \
+           the minimum length threshold. See <a href=\"next\">next</a> and \
+           <a href=\"#part\">part</a>.</p></article></body></html>";
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("binding a loopback listener must succeed");
+    let port = listener.local_addr().expect("local addr").port();
+    let seen_target_query: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let captured = Arc::clone(&seen_target_query);
+    let redirect_location = format!("http://localhost:{port}/target?fbclid=123&page=2#section");
+    let app = Router::new()
+        .route(
+            "/start",
+            get(move || {
+                let location = redirect_location.clone();
+                async move {
+                    (
+                        axum::http::StatusCode::FOUND,
+                        [(axum::http::header::LOCATION, location)],
+                    )
+                }
+            }),
+        )
+        .route(
+            "/target",
+            get(move |uri: axum::http::Uri| {
+                let captured = Arc::clone(&captured);
+                async move {
+                    *captured.lock().expect("target query mutex is healthy") =
+                        uri.query().map(str::to_owned);
+                    Html(TARGET_HTML)
+                }
+            }),
+        );
+    tokio::spawn(async move {
+        axum::serve(listener, app)
+            .await
+            .expect("the loopback redirect server must serve");
+    });
+
+    let tool = loopback_tool(port);
+    let out = tool
+        .call(serde_json::json!({ "url": format!("http://localhost:{port}/start") }))
+        .await
+        .expect("302 redirect to loopback target succeeds")
+        .text()
+        .to_owned();
+
+    let (header, body) = split_header(&out);
+    assert_eq!(
+        header.lines().next(),
+        Some(format!("url: http://localhost:{port}/target?page=2").as_str()),
+        "got: {header}"
+    );
+    assert_eq!(
+        seen_target_query
+            .lock()
+            .expect("target query mutex is healthy")
+            .as_deref(),
+        Some("fbclid=123&page=2")
+    );
+    assert!(
+        body.contains(&format!("(http://localhost:{port}/next)")),
+        "got: {body}"
+    );
+    assert!(body.contains("(#part)"), "got: {body}");
 }
 
 #[path = "tests-body.rs"]

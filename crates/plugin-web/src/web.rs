@@ -12,6 +12,7 @@
 
 use std::error::Error;
 
+use runvil_client::WebSearchClient;
 use runvil_plugin_sdk::{
     BoxFuture, Caller, Pack, PackInfo, Plugin, Refusal, ToolCall, ToolError, ToolErrorKind,
     ToolInfo, ToolOutput,
@@ -21,7 +22,6 @@ use tokio::runtime::Runtime;
 
 use crate::config::FetchConfig;
 use crate::fetch::{FetchClient, WebFetch};
-use crate::gateway::SearchClient;
 use crate::search::WebSearch;
 
 /// The Pack's name and description. Its name is `runvil/web`, so its Pack
@@ -44,8 +44,8 @@ pub struct Web {
     /// run shares one connection pool.
     fetch: FetchClient,
     /// The client every search goes through, built once, so every run
-    /// shares one connection pool.
-    search: SearchClient,
+    /// shares its connection pools and its rate limiter.
+    search: WebSearchClient,
     /// Runs every request, fetch and search alike: a call spawns its
     /// work here and awaits the task. Two worker threads, with I/O and
     /// time on. Dropping the instance drops it, which joins its threads,
@@ -69,7 +69,7 @@ impl Web {
                 chain(&error)
             ))
         })?;
-        let search = SearchClient::try_new().map_err(|error| {
+        let search = WebSearchClient::try_new().map_err(|error| {
             Refusal::new(format!(
                 "web could not build its search client: {}",
                 chain(&error)
@@ -117,9 +117,9 @@ impl Plugin for Web {
 }
 
 /// One run's instance of the Pack: its two tools, `fetch` and `search`.
-/// It holds only what every run shares: a clone of each client, which
-/// shares that client's one connection pool, and the handle of the
-/// Plugin's runtime.
+/// It holds only what every run shares: a clone of each client, sharing
+/// the fetch client's connection pool and the search client's connection
+/// pools and rate limiter, plus the handle of the Plugin's runtime.
 struct WebPack {
     fetch: WebFetch,
     search: WebSearch,

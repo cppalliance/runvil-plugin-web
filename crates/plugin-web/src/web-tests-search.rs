@@ -1,18 +1,25 @@
-//! The search tool through the SDK's fake Host: a search of the Gateway
-//! that the Host's resources name, the resources under which a search
-//! fails and sends nothing, the `Authorization` header an entry's key
-//! gives a request, the texts that hold no key, and the abort of a dropped
-//! call's search.
+//! The search tool through the SDK's fake Host: Gateway and direct Brave
+//! searches configured by the Host's `runvil/web-search` resource entry,
+//! the resources under which a search fails and sends nothing, the
+//! authentication headers sent on each backend, key redaction across
+//! errors and `Debug` text, the abort of a dropped call's search, and the
+//! shared rate limiter across Packs of one Plugin instance.
 //!
-//! The mock Gateway runs on a runtime the test owns, and the test's own
-//! thread has none. So a search that reached the Gateway can only have
-//! been sent from the Plugin's runtime.
+//! Each mock server runs on a runtime the test owns, and the test's own
+//! thread has none. So a search that reached a server can only have been
+//! sent from the Plugin's runtime.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
+use axum::extract::Query;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
+use axum::routing::get;
+use axum::{Json, Router};
 use runvil_plugin_sdk::sys::RV_OK;
-use runvil_plugin_sdk::testing::PackRun;
+use runvil_plugin_sdk::testing::{Call, PackRun, ToolResult};
 use runvil_plugin_sdk::{Caller, Plugin, ToolError, ToolErrorKind, ToolOutput};
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
@@ -23,6 +30,10 @@ use crate::mock_gateway::{MockServer, ROUTE, Seen, recording_gateway, resources}
 /// A key that the mock Gateway is reached with, and that no text a test
 /// can read may hold.
 const KEY: &str = "gateway-key-7f3a9c";
+
+/// A Brave subscription key containing URL-special characters so raw and
+/// percent-encoded forms differ; no error or `Debug` text may hold either.
+const BRAVE_KEY: &str = "bsa-secret-key-99+/=";
 
 /// What the tool answers for [`reply`]: the same results, as compact JSON.
 const ANSWER: &str = r#"{"query":"rust","results":[{"title":"Rust","url":"https://www.rust-lang.org/","description":"A language."}]}"#;
@@ -392,5 +403,331 @@ fn a_model_call_maps_invalid_arguments_and_backend_errors_to_trusted_output() {
     assert_eq!(
         search(&backend_model),
         Ok(ToolOutput::trusted(backend_message))
+    );
+}
+
+/// Captured token header, query map, and arrival instant for each request
+/// a mock Brave server receives.
+type BraveSeen = Arc<Mutex<Vec<(Option<String>, HashMap<String, String>, Instant)>>>;
+
+/// Canned Brave Web Search response with markup, entities, tracking query
+/// parameters, and three hits on one host so `max_per_host = 2` fires.
+fn brave_reply() -> Value {
+    json!({
+        "web": {
+            "results": [
+                {
+                    "title": "<b>Rust</b> &amp; <em>Safety</em>",
+                    "url": "https://www.rust-lang.org/learn?utm_source=brave&keep=1&fbclid=abc",
+                    "description": "Fast &mdash; reliable.",
+                    "age": "2 days ago",
+                    "extra_snippets": ["<em>Zero</em>-cost."]
+                },
+                {
+                    "title": "Rust Tools",
+                    "url": "https://www.rust-lang.org/tools?gclid=xyz",
+                    "description": "Toolchain.",
+                    "profile": { "name": "<b>Official Rust</b>" }
+                },
+                {
+                    "title": "Rust Community",
+                    "url": "https://www.rust-lang.org/community",
+                    "description": "Third hit on same host."
+                },
+                {
+                    "title": "Docs.rs",
+                    "url": "https://docs.rs/tokio?utm_medium=referral",
+                    "description": "Crate docs."
+                }
+            ]
+        }
+    })
+}
+
+/// Router serving a mock Brave `/res/v1/web/search` endpoint.
+fn brave_router(seen: BraveSeen) -> Router {
+    Router::new().route(
+        "/res/v1/web/search",
+        get(
+            move |headers: HeaderMap, Query(params): Query<HashMap<String, String>>| {
+                let seen = Arc::clone(&seen);
+                async move {
+                    let token = headers
+                        .get("x-subscription-token")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_owned);
+                    seen.lock()
+                        .expect("the capture lock is healthy")
+                        .push((token, params.clone(), Instant::now()));
+                    if params.get("q").map(String::as_str) == Some("leak_error") {
+                        return (
+                            StatusCode::UNAUTHORIZED,
+                            Json(json!({
+                                "error": {
+                                    "message": format!(
+                                        "Invalid token {BRAVE_KEY} and encoded bsa-secret-key-99%2B%2F%3D"
+                                    )
+                                }
+                            })),
+                        )
+                            .into_response();
+                    }
+                    Json(brave_reply()).into_response()
+                }
+            },
+        ),
+    )
+}
+
+/// A mock Brave Web Search server running on its own tokio runtime.
+struct BraveServer {
+    seen: BraveSeen,
+    server: MockServer,
+    /// Dropped last so the server task aborts before its runtime shuts down.
+    _runtime: Runtime,
+}
+
+impl BraveServer {
+    /// Starts the mock Brave server on a dedicated runtime.
+    fn start() -> BraveServer {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("the test's runtime starts");
+        let seen = BraveSeen::default();
+        let server = runtime.block_on(MockServer::spawn(brave_router(Arc::clone(&seen))));
+        BraveServer {
+            seen,
+            server,
+            _runtime: runtime,
+        }
+    }
+
+    /// The Brave API root (`http://ip:port/res/v1`) for `base_url`.
+    fn base_url(&self) -> String {
+        format!("{}/res/v1", self.server.base_url())
+    }
+
+    /// Every request the mock Brave server has received so far.
+    fn seen(&self) -> Vec<(Option<String>, HashMap<String, String>, Instant)> {
+        self.seen
+            .lock()
+            .expect("the capture lock is healthy")
+            .clone()
+    }
+}
+
+/// Serialized Host resources configuring direct Brave Web Search.
+fn brave_resources(base_url: &str, api_key: &str, max_rps: f64) -> String {
+    json!({
+        "runvil/web-search": {
+            "version": 1,
+            "provider": "brave",
+            "api_key": api_key,
+            "base_url": base_url,
+            "max_rps": max_rps
+        }
+    })
+    .to_string()
+}
+
+/// Completes a started `Call` whose initial step already ran.
+fn finish_call(call: Call<'_>, first: Option<ToolResult>) -> ToolResult {
+    match first {
+        Some(done) => done,
+        None => call.run().expect("the call follows the contract"),
+    }
+}
+
+#[test]
+fn a_direct_brave_search_cleans_results_caps_per_host_and_checks_brave_arguments() {
+    let brave = BraveServer::start();
+    let loaded = loaded();
+    let pack = loaded
+        .new_pack(PACK)
+        .expect("the Pack instance is made")
+        .with_resources(brave_resources(&brave.base_url(), BRAVE_KEY, 100.0));
+
+    let bad_country = json!({ "query": "rust", "country": "USA" }).to_string();
+    let bad_msg = "web_search: country must be two ASCII letters";
+    assert_eq!(
+        pack.start("search", &bad_country)
+            .with_caller(Caller::Script)
+            .run(),
+        Ok(Err(ToolError::new(
+            ToolErrorKind::InvalidArguments,
+            bad_msg
+        )))
+    );
+    assert_eq!(
+        pack.call("search", &bad_country),
+        Ok(Ok(ToolOutput::trusted(bad_msg)))
+    );
+    assert!(
+        brave.seen().is_empty(),
+        "invalid Brave arguments send nothing"
+    );
+
+    let args = json!({
+        "query": "rust",
+        "count": 4,
+        "freshness": "pw",
+        "country": "US",
+        "search_lang": "en",
+        "safesearch": "strict"
+    });
+    let output = pack
+        .call("search", &args.to_string())
+        .expect("the call follows the contract")
+        .expect("the Brave search succeeds");
+    assert!(output.is_trusted());
+    let parsed: Value = serde_json::from_str(output.text()).expect("compact JSON output");
+    assert_eq!(parsed["query"], "rust");
+    let results = parsed["results"].as_array().expect("results array");
+    assert_eq!(
+        results.len(),
+        3,
+        "max_per_host = 2 drops the third www.rust-lang.org hit"
+    );
+    assert_eq!(results[0]["title"], "Rust & Safety");
+    assert_eq!(results[0]["url"], "https://www.rust-lang.org/learn?keep=1");
+    assert_eq!(results[0]["description"], "Fast \u{2014} reliable.");
+    assert_eq!(results[0]["site_name"], "rust-lang.org");
+    assert_eq!(results[0]["extra_snippets"], json!(["Zero-cost."]));
+    assert_eq!(results[1]["url"], "https://www.rust-lang.org/tools");
+    assert_eq!(results[1]["site_name"], "Official Rust");
+    assert_eq!(results[2]["url"], "https://docs.rs/tokio");
+    assert_eq!(results[2]["site_name"], "docs.rs");
+
+    let recorded = brave.seen();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].0.as_deref(), Some(BRAVE_KEY));
+    assert_eq!(recorded[0].1.get("count").map(String::as_str), Some("12"));
+    assert_eq!(
+        recorded[0].1.get("extra_snippets").map(String::as_str),
+        Some("true")
+    );
+}
+
+#[test]
+fn no_debug_text_and_no_failure_holds_the_brave_api_key() {
+    let brave = BraveServer::start();
+    let loaded = loaded();
+    let pack = loaded
+        .new_pack(PACK)
+        .expect("the Pack instance is made")
+        .with_resources(brave_resources(&brave.base_url(), BRAVE_KEY, 100.0));
+    let answered = search(&pack);
+    assert_eq!(brave.seen()[0].0.as_deref(), Some(BRAVE_KEY));
+
+    let leak_args = json!({ "query": "leak_error" }).to_string();
+    let auth_script = pack
+        .start("search", &leak_args)
+        .with_caller(Caller::Script)
+        .run()
+        .expect("the call follows the contract");
+    let auth_err = auth_script
+        .as_ref()
+        .expect_err("a 401 from Brave fails the search");
+    assert_eq!(auth_err.kind(), ToolErrorKind::Backend);
+    assert!(auth_err.message().contains("<redacted>"));
+    let auth_model = pack
+        .call("search", &leak_args)
+        .expect("the call follows the contract");
+
+    let version_2 = json!({
+        "runvil/web-search": { "version": 2, "provider": "brave", "api_key": BRAVE_KEY }
+    });
+    let other_version = loaded
+        .new_pack(PACK)
+        .expect("the Pack instance is made")
+        .with_resources(version_2.to_string());
+    let refused = search_as_script(&other_version);
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port binds");
+    let port = listener.local_addr().expect("local addr").port();
+    drop(listener);
+    let gone = loaded
+        .new_pack(PACK)
+        .expect("the Pack instance is made")
+        .with_resources(brave_resources(
+            &format!("http://127.0.0.1:{port}/res/v1"),
+            BRAVE_KEY,
+            100.0,
+        ));
+    let failed = search_as_script(&gone);
+    assert_eq!(
+        failed,
+        Err(ToolError::new(
+            ToolErrorKind::Transport,
+            "web_search: request failed"
+        ))
+    );
+
+    let in_flight = pack.start("search", &json!({ "query": "rust" }).to_string());
+    let web = Web::load().expect("the Plugin loads");
+    for shown in [
+        format!("{loaded:?}"),
+        format!("{pack:?}"),
+        format!("{other_version:?}"),
+        format!("{gone:?}"),
+        format!("{in_flight:?}"),
+        format!("{answered:?}"),
+        format!("{auth_script:?}"),
+        format!("{auth_model:?}"),
+        format!("{refused:?}"),
+        format!("{failed:?}"),
+        format!("{web:?}"),
+    ] {
+        assert!(
+            !shown.contains(BRAVE_KEY) && !shown.contains("bsa-secret-key-99"),
+            "the text holds the Brave key: {shown}"
+        );
+    }
+}
+
+#[test]
+fn concurrent_searches_across_packs_of_one_plugin_share_the_rate_limiter() {
+    let brave = BraveServer::start();
+    let loaded = loaded();
+    let cfg = brave_resources(&brave.base_url(), BRAVE_KEY, 2.0);
+    let pack_a = loaded
+        .new_pack(PACK)
+        .expect("first Pack instance is made")
+        .with_resources(cfg.clone());
+    let pack_b = loaded
+        .new_pack(PACK)
+        .expect("second Pack instance is made")
+        .with_resources(cfg);
+
+    let mut c1 = pack_a.start("search", &json!({ "query": "q1" }).to_string());
+    let mut c2 = pack_b.start("search", &json!({ "query": "q2" }).to_string());
+    let mut c3 = pack_a.start("search", &json!({ "query": "q3" }).to_string());
+    let s1 = c1.step().expect("first step of c1 succeeds");
+    let s2 = c2.step().expect("first step of c2 succeeds");
+    let s3 = c3.step().expect("first step of c3 succeeds");
+
+    finish_call(c1, s1).expect("c1 succeeds");
+    finish_call(c2, s2).expect("c2 succeeds");
+    finish_call(c3, s3).expect("c3 succeeds");
+
+    let seen = brave.seen();
+    assert_eq!(seen.len(), 3);
+    let (t0, t1, t2) = (seen[0].2, seen[1].2, seen[2].2);
+    assert!(
+        t1.duration_since(t0) >= Duration::from_millis(400),
+        "second search across Packs must wait for the 500ms slot: {:?}",
+        t1.duration_since(t0)
+    );
+    assert!(
+        t2.duration_since(t1) >= Duration::from_millis(400),
+        "third search must wait another 500ms slot: {:?}",
+        t2.duration_since(t1)
+    );
+    assert!(
+        t2.duration_since(t0) >= Duration::from_millis(900),
+        "three searches at 2.0 rps span at least ~1.0s: {:?}",
+        t2.duration_since(t0)
     );
 }

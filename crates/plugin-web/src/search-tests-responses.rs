@@ -6,20 +6,34 @@
 //! says so when it is empty or cannot be read. Each failure is the whole
 //! of what a model reads: its kind, and its message word for word.
 
-use super::*;
-
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use runvil_plugin_sdk::ToolOutput;
+use axum::Json;
+use axum::Router;
+use axum::routing::post;
+use runvil_client::WebSearchClient;
+use runvil_plugin_sdk::{ToolError, ToolErrorKind, ToolOutput};
+use serde_json::Value;
 
-use crate::gateway::{MAX_ERROR_BODY, MAX_RESPONSE_BODY, SearchClient};
-use crate::mock_gateway::{KEY, resources, tool_over};
+use crate::mock_gateway::{KEY, MockServer, ROUTE, resources, search, tool_over};
+
+/// Largest error body retained in upstream diagnostic messages, in bytes.
+const MAX_ERROR_BODY: usize = 2000;
+
+/// Largest successful Gateway response body accepted, in bytes (256 KiB).
+const MAX_RESPONSE_BODY: usize = 256 * 1024;
+
+/// The arguments of a search that names its `query` and nothing else.
+fn query(text: &str) -> Value {
+    serde_json::json!({ "query": text })
+}
 
 /// A search of the Gateway at `url` under a deadline of 200 milliseconds.
 async fn search_under_a_short_deadline(url: &str) -> Result<ToolOutput, ToolError> {
-    let client =
-        SearchClient::with_timeout(Duration::from_millis(200)).expect("the search client builds");
+    let client = WebSearchClient::try_new()
+        .expect("the search client builds")
+        .with_timeout(Duration::from_millis(200));
     tool_over(client)
         .call(query("hi"), &resources(url, Some(KEY)))
         .await
@@ -57,7 +71,7 @@ async fn stalling_gateway_times_out_as_transport() {
         failed,
         Err(ToolError::new(
             ToolErrorKind::Transport,
-            "web_search: request failed"
+            "web_search: request timed out"
         )),
         "a stalled gateway must surface as an error"
     );
@@ -243,7 +257,7 @@ async fn a_success_body_that_stalls_past_the_deadline_is_a_transport_failure() {
         failed,
         Err(ToolError::new(
             ToolErrorKind::Transport,
-            "web_search: reading response failed"
+            "web_search: request timed out"
         ))
     );
     handle.abort();

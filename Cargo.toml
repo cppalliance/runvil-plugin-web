@@ -10,16 +10,19 @@ license = "BSL-1.0"
 # The Plugin SDK at contract 0.10, pinned to a commit. A Host loads this
 # Plugin only when its Harness speaks the same contract version.
 runvil-plugin-sdk = { version = "0.10.0", git = "https://github.com/cppalliance/runvil-plugin-api", rev = "626bd548706a1ab05b4eea5d218a5ad3723642ed" }
-# The HTTP client, over rustls with one crypto backend, aws-lc-rs. reqwest
-# 0.13 has no feature that picks `ring`, and CI checks that `ring` stays
-# out of the workspace's normal dependency graph. Root certificates come
-# from the OS trust store through the platform verifier (the `rustls`
-# feature's default), not from a bundled Mozilla list. `gzip` and `brotli`
-# decode a compressed body, `json` writes and reads a JSON body, and
-# `system-proxy` reads the proxies of the Windows registry and of macOS
-# for the search client, which honors the system's proxy settings. The
-# fetch client takes no proxy.
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "gzip", "brotli", "system-proxy"] }
+# The web search client, its `runvil/web-search` resource entry, and its
+# request and result types, from `cppalliance/runvil-core`, pinned to a
+# commit. Turning default features off leaves out local Gateway file
+# discovery and its platform crates.
+runvil-client = { version = "0.3.0", git = "https://github.com/cppalliance/runvil-core", rev = "18e515f56fbb69cbc9ba203d8685fc1f82660df3", default-features = false }
+# The fetch tool's HTTP client, over rustls with one crypto backend,
+# aws-lc-rs. reqwest 0.13 has no feature that picks `ring`, and CI checks
+# that `ring` stays out of the workspace's normal dependency graph. Root
+# certificates come from the OS trust store through the platform verifier
+# (the `rustls` feature's default), not from a bundled Mozilla list.
+# `gzip` and `brotli` decode a compressed body. The fetch client disables
+# proxies; `runvil-client` configures reqwest for web search.
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "brotli"] }
 # The Plugin owns the runtime its requests run on. `net` is the I/O driver
 # a socket needs, and `time` is the timer a timeout needs.
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
@@ -45,10 +48,6 @@ html5ever = "0.38"
 markup5ever_rcdom = "0.38"
 # Derives the fetch tool's error types.
 thiserror = "2"
-# Derives the JSON forms of what the search tool reads and writes: its
-# arguments, the Gateway's reply, and the entry of the Host's resources
-# that names the Gateway.
-serde = { version = "1", features = ["derive"] }
 # Dev-only, for the tests of both tools: the mock servers they send real
 # requests to, and the compressed and streamed bodies those serve.
 axum = "0.8"

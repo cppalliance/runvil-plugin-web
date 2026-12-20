@@ -15,17 +15,16 @@ crate-type = ["cdylib", "rlib"]
 # The Plugin contract's safe layer: the `Plugin` and `Pack` traits, what a
 # tool call is lent, and the entry point.
 runvil-plugin-sdk.workspace = true
-# The HTTP client every fetch and every search goes through.
+# The web search client, its `runvil/web-search` resource entry, and its
+# request and result types.
+runvil-client.workspace = true
+# The HTTP client every fetch goes through.
 reqwest.workspace = true
 # The runtime that runs every request.
 tokio.workspace = true
 # A call's arguments and the Host's resources arrive as JSON text, a
-# tool's parameter schema is JSON, and a search sends and answers JSON.
+# tool's parameter schema is JSON, and a search answers JSON.
 serde_json.workspace = true
-# Derives the types the search tool reads and writes as JSON: its
-# arguments, which are also the Gateway's request, the Gateway's reply,
-# and the entry of the Host's resources that names the Gateway.
-serde.workspace = true
 # The fetch policy: `url` parses the URL a call names, and `ipnet` holds
 # the ranges of addresses a fetch never reaches.
 url.workspace = true

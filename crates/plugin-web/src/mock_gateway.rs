@@ -10,11 +10,11 @@ use axum::Json;
 use axum::Router;
 use axum::http::HeaderMap;
 use axum::routing::post;
+use runvil_client::WebSearchClient;
 use runvil_plugin_sdk::{ToolError, ToolOutput};
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
-use crate::gateway::SearchClient;
 use crate::search::WebSearch;
 
 /// The path of the Gateway's web search route.
@@ -39,6 +39,11 @@ impl MockServer {
             let _ = axum::serve(listener, router).await;
         });
         MockServer { addr, handle }
+    }
+
+    /// The base origin (`http://ip:port`) of the mock server.
+    pub(crate) fn base_url(&self) -> String {
+        format!("http://{}", self.addr)
     }
 
     /// The address of the mock's web search route, as an entry of the
@@ -91,14 +96,14 @@ pub(crate) fn resources(url: &str, api_key: Option<&str>) -> String {
 }
 
 /// The search tool over `client`, on the test's runtime.
-pub(crate) fn tool_over(client: SearchClient) -> WebSearch {
+pub(crate) fn tool_over(client: WebSearchClient) -> WebSearch {
     WebSearch::new(client, Handle::current())
 }
 
 /// The search tool over the client a Plugin loads with, on the test's
 /// runtime.
 pub(crate) fn tool() -> WebSearch {
-    tool_over(SearchClient::try_new().expect("the search client builds"))
+    tool_over(WebSearchClient::try_new().expect("the search client builds"))
 }
 
 /// Runs one search with `args` against the Gateway whose web search route

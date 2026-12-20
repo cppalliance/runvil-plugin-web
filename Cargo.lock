@@ -459,6 +459,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cd50c473c80f6d7c3670a752354b8e569b1a7cbfdc0419ec88e5edad85e0dc7"
 
 [[package]]
+name = "futures-io"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed"
+
+[[package]]
 name = "futures-macro"
 version = "0.3.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -488,8 +494,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a77a90a256fce34da66415271e30f94ee91c57b04b8a2c042d9cf3220179deaa"
 dependencies = [
  "futures-core",
+ "futures-io",
  "futures-macro",
+ "futures-sink",
  "futures-task",
+ "memchr",
  "pin-project-lite",
  "slab",
 ]
@@ -1109,8 +1118,8 @@ dependencies = [
  "mime",
  "readabilityrs",
  "reqwest",
+ "runvil-client",
  "runvil-plugin-sdk",
- "serde",
  "serde_json",
  "thiserror",
  "tokio",
@@ -1303,6 +1312,7 @@ dependencies = [
  "base64",
  "bytes",
  "futures-core",
+ "futures-util",
  "http",
  "http-body",
  "http-body-util",
@@ -1319,15 +1329,18 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
+ "tokio-util",
  "tower",
  "tower-http",
  "tower-service",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wasm-streams",
  "web-sys",
 ]
 
@@ -1346,6 +1359,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "runvil-client"
+version = "0.3.0"
+source = "git+https://github.com/cppalliance/runvil-core?rev=18e515f56fbb69cbc9ba203d8685fc1f82660df3#18e515f56fbb69cbc9ba203d8685fc1f82660df3"
+dependencies = [
+ "bytes",
+ "reqwest",
+ "runvil-providers",
+ "runvil-types",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "runvil-plugin-sdk"
 version = "0.10.0"
 source = "git+https://github.com/cppalliance/runvil-plugin-api?rev=626bd548706a1ab05b4eea5d218a5ad3723642ed#626bd548706a1ab05b4eea5d218a5ad3723642ed"
@@ -1359,6 +1387,26 @@ dependencies = [
 name = "runvil-plugin-sys"
 version = "0.10.0"
 source = "git+https://github.com/cppalliance/runvil-plugin-api?rev=626bd548706a1ab05b4eea5d218a5ad3723642ed#626bd548706a1ab05b4eea5d218a5ad3723642ed"
+
+[[package]]
+name = "runvil-providers"
+version = "0.3.0"
+source = "git+https://github.com/cppalliance/runvil-core?rev=18e515f56fbb69cbc9ba203d8685fc1f82660df3#18e515f56fbb69cbc9ba203d8685fc1f82660df3"
+dependencies = [
+ "runvil-types",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "runvil-types"
+version = "0.3.0"
+source = "git+https://github.com/cppalliance/runvil-core?rev=18e515f56fbb69cbc9ba203d8685fc1f82660df3#18e515f56fbb69cbc9ba203d8685fc1f82660df3"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "rustc-hash"
@@ -2123,6 +2171,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc1b4cb0cc549fcf58d7dfc081778139b3d283a081644e833e84682ad71cea24"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "wasm-streams"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d1ec4f6517c9e11ae630e200b2b65d193279042e28edd4a2cda233e46670bbb"
+dependencies = [
+ "futures-util",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

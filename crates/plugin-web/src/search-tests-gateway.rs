@@ -5,9 +5,6 @@
 //! bearer and the request body on the wire, the parsed reply, and where
 //! a redirect takes the key.
 
-use super::WebSearchResource;
-use crate::mock_gateway::{MockServer, ROUTE, Seen, recording_gateway, search};
-
 use std::sync::Arc;
 
 use axum::Json;
@@ -15,8 +12,12 @@ use axum::Router;
 use axum::http::HeaderMap;
 use axum::response::Redirect;
 use axum::routing::post;
+use runvil_client::{DEFAULT_BRAVE_BASE_URL, WebSearchResource};
 use runvil_plugin_sdk::{ToolError, ToolErrorKind};
 use serde_json::Value;
+
+use crate::mock_gateway::{MockServer, ROUTE, Seen, recording_gateway, search};
+use crate::search::tool_error;
 
 /// The resources of a Host that offers web search, as the Harness writes
 /// them for a Gateway on this machine. The name of the entry and its
@@ -46,17 +47,22 @@ fn not_version_1() -> ToolError {
 
 /// The failure `resources` are refused with.
 fn refused(resources: &str) -> ToolError {
-    WebSearchResource::read(resources)
+    WebSearchResource::from_resources_json(resources)
+        .map_err(tool_error)
         .err()
         .unwrap_or_else(|| panic!("the resources must be refused: {resources}"))
 }
 
 #[test]
 fn the_entry_a_host_writes_reads_as_version_1_with_its_address_and_its_key() {
-    let entry = WebSearchResource::read(RESOURCES).expect("the entry reads");
-    assert_eq!(entry.version, 1);
-    assert_eq!(entry.url, "http://127.0.0.1:52814/v1/tools/web_search");
-    assert_eq!(entry.api_key.as_deref(), Some("..."));
+    let entry = WebSearchResource::from_resources_json(RESOURCES).expect("the entry reads");
+    assert_eq!(entry.version(), 1);
+    assert!(entry.is_gateway());
+    assert!(!entry.is_brave());
+    assert_eq!(
+        serde_json::to_string(&entry).expect("the entry serializes"),
+        r#"{"api_key":"...","url":"http://127.0.0.1:52814/v1/tools/web_search","version":1}"#
+    );
 }
 
 #[test]
@@ -73,7 +79,7 @@ fn an_entry_reads_without_a_key_with_an_empty_one_and_beside_what_it_does_not_kn
         ),
         (
             serde_json::json!({ "runvil/web-search": { "version": 1, "url": url, "api_key": "" } }),
-            Some(""),
+            None,
         ),
         // A resource of another name, and a field version 1 does not have.
         (
@@ -84,10 +90,46 @@ fn an_entry_reads_without_a_key_with_an_empty_one_and_beside_what_it_does_not_kn
             Some("k"),
         ),
     ] {
-        let entry = WebSearchResource::read(&resources.to_string())
+        let entry = WebSearchResource::from_resources_json(&resources.to_string())
             .unwrap_or_else(|error| panic!("the entry must read: {resources}: {error}"));
-        assert_eq!(entry.url, url, "{resources}");
-        assert_eq!(entry.api_key.as_deref(), api_key, "{resources}");
+        assert!(entry.is_gateway(), "{resources}");
+        let value = serde_json::to_value(&entry).expect("the entry serializes");
+        assert_eq!(value["url"].as_str(), Some(url), "{resources}");
+        assert_eq!(
+            value.get("api_key").and_then(Value::as_str),
+            api_key,
+            "{resources}"
+        );
+    }
+}
+
+#[test]
+fn a_brave_entry_reads_with_its_provider_and_rejects_missing_keys_or_bad_pacing() {
+    let default_brave = serde_json::json!({
+        "runvil/web-search": { "version": 1, "provider": "brave", "api_key": SECRET }
+    });
+    let parsed = WebSearchResource::from_resources_json(&default_brave.to_string())
+        .expect("the Brave entry reads");
+    assert_eq!(parsed.version(), 1);
+    assert!(parsed.is_brave());
+    assert!(!parsed.is_gateway());
+    let serialized = serde_json::to_value(&parsed).expect("the Brave entry serializes");
+    assert_eq!(
+        serialized["base_url"].as_str(),
+        Some(DEFAULT_BRAVE_BASE_URL)
+    );
+
+    for bad in [
+        serde_json::json!({ "version": 1, "provider": "brave" }),
+        serde_json::json!({ "version": 1, "provider": "brave", "api_key": "" }),
+        serde_json::json!({ "version": 1, "provider": "brave", "api_key": SECRET, "base_url": "  " }),
+        serde_json::json!({ "version": 1, "provider": "unknown", "api_key": SECRET }),
+        serde_json::json!({ "version": 1, "provider": "brave", "api_key": SECRET, "max_rps": 0.0 }),
+    ] {
+        let resources = serde_json::json!({ "runvil/web-search": bad }).to_string();
+        let err = refused(&resources);
+        assert_eq!(err, not_version_1(), "{resources}");
+        assert!(!err.message().contains(SECRET), "{err}");
     }
 }
 
@@ -142,14 +184,14 @@ fn no_failure_and_no_debug_text_of_an_entry_holds_its_key_or_its_address() {
     let version_1 =
         serde_json::json!({ "runvil/web-search": { "version": 1, "url": url, "api_key": SECRET } })
             .to_string();
-    let entry = WebSearchResource::read(&version_1).expect("the entry reads");
+    let entry = WebSearchResource::from_resources_json(&version_1).expect("the entry reads");
     let rendered = format!("{entry:?}");
     assert_eq!(rendered, "WebSearchResource { version: 1, .. }");
 
     let version_2 =
         serde_json::json!({ "runvil/web-search": { "version": 2, "url": url, "api_key": SECRET } })
             .to_string();
-    let read = WebSearchResource::read(&version_2);
+    let read = WebSearchResource::from_resources_json(&version_2);
     for shown in [
         format!("{read:?}"),
         refused(&version_2).to_string(),
@@ -325,6 +367,3 @@ async fn a_redirect_is_followed_with_the_key_within_the_gateways_address_and_wit
         [(None, body)]
     );
 }
-
-#[path = "gateway-tests-responses.rs"]
-mod responses;

@@ -51,10 +51,14 @@ wildcards = "warn"
 allow-wildcard-paths = true
 
 [sources]
-# Only crates.io is an allowed registry. The one git source is the
-# repository of the Plugin SDK and the C contract under it, which Cargo.toml
-# pins by commit.
+# Only crates.io is an allowed registry. The two git sources are the
+# repository of the Plugin SDK and the C contract under it, and
+# `cppalliance/runvil-core` for `runvil-client`, both pinned by commit in
+# Cargo.toml.
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = ["https://github.com/cppalliance/runvil-plugin-api"]
+allow-git = [
+    "https://github.com/cppalliance/runvil-core",
+    "https://github.com/cppalliance/runvil-plugin-api",
+]

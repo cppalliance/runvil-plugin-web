@@ -6,11 +6,11 @@
 
 use std::sync::Arc;
 
+use runvil_client::WebSearchClient;
 use runvil_plugin_sdk::{ToolError, ToolErrorKind};
 use serde_json::Value;
 
 use super::{MAX_COUNT, MAX_DOMAINS, MAX_QUERY_LEN, MAX_STRING_LEN, WebSearch};
-use crate::gateway::SearchClient;
 use crate::mock_gateway::{
     KEY, MockServer, ROUTE, Seen, recording_gateway, resources, search, tool,
 };
@@ -391,7 +391,7 @@ async fn a_call_whose_search_task_is_lost_fails_as_other_and_says_so() {
         .expect("a runtime builds");
     let handle = gone.handle().clone();
     gone.shutdown_background();
-    let client = SearchClient::try_new().expect("the search client builds");
+    let client = WebSearchClient::try_new().expect("the search client builds");
     let tool = WebSearch::new(client, handle);
 
     let (mock, seen) = gateway_answering(one_result()).await;
@@ -408,3 +408,8 @@ async fn a_call_whose_search_task_is_lost_fails_as_other_and_says_so() {
     );
     assert!(bodies(&seen).is_empty(), "a lost task sends no request");
 }
+
+#[path = "search-tests-gateway.rs"]
+mod gateway;
+#[path = "search-tests-responses.rs"]
+mod responses;

@@ -25,6 +25,7 @@ Anything else gets a qualified lowercase name, such as Rust's built-in test harn
 
 - Prefer types and compiler checks, then behavior tests. Gate on yes/no properties, never on a score threshold that ordinary work edits.
 - Behavior changes ship with tests in the same change. Preserve behavior tests during refactors.
+- Prompt-authoring help stays synced with the code: whenever any tool's behavior, schema, limits, or output format changes, update `Plugin::tool_help` in the same change. Do not duplicate JSON parameter schemas in `tool_help`, because the Harness synthesizes them from `Pack::tools`. `PackInfo::help` is reserved strictly for Lua and native preludes (UTF-8 Markdown up to 128 KiB, with headings starting at `#`), so `runvil/web` leaves it empty.
 - The Plugin crate depends on `runvil-plugin-sdk`, `runvil-client` (`default-features = false`), and outside libraries alone, and writes no `unsafe`. The SDK owns the C boundary. The only `unsafe` in the repository is in the example `crates/plugin-web/examples/load-dll.rs`, which opens the built library as a Host's loader does.
 - The fetch tool is the server-side request forgery (SSRF) boundary between a URL that a model chose and the network. The fetch policy checks every URL that a model or a redirect names, and every address such a URL resolves to. An address that is not public is refused unless the policy grants that exact host and address.
 - No fetch sends an ambient identity on any hop. The fetch client has no proxy, no cookie store, no automatic `Referer` header, and no default credentials.

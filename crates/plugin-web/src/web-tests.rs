@@ -243,6 +243,40 @@ fn the_plugin_inserts_the_one_pack_runvil_web() {
 }
 
 #[test]
+fn the_pack_has_no_prelude_help_and_both_tools_expose_authoring_notes() {
+    let loaded = loaded();
+    assert_eq!(loaded.pack_help(PACK), Ok(String::new()));
+
+    let fetch_help = loaded.tool_help(PACK, "fetch").expect("fetch help loads");
+    assert!(!fetch_help.is_empty());
+    assert!(fetch_help.starts_with('#'));
+    assert!(fetch_help.contains(r#"tools.call("web/fetch""#));
+    assert!(fetch_help.contains("url:"));
+    assert!(fetch_help.contains("truncated:"));
+    assert!(fetch_help.contains("extraction:"));
+    assert!(fetch_help.contains("40,000"));
+    assert!(fetch_help.contains("8 MiB"));
+
+    let search_help = loaded.tool_help(PACK, "search").expect("search help loads");
+    assert!(!search_help.is_empty());
+    assert!(search_help.starts_with('#'));
+    assert!(search_help.contains(r#"tools.call("web/search""#));
+    assert!(search_help.contains("json.decode"));
+    assert!(search_help.contains("runvil/web-search"));
+
+    assert_eq!(loaded.tool_help(PACK, "unknown"), Ok(String::new()));
+}
+
+#[test]
+fn tool_help_returns_empty_for_unknown_packs_and_tools() {
+    let web = Web::load().expect("the Plugin loads");
+    assert_eq!(web.tool_help("other/pack", "fetch"), "");
+    assert_eq!(web.tool_help("other/pack", "search"), "");
+    assert_eq!(web.tool_help(PACK, "unknown"), "");
+    assert_eq!(web.tool_help(PACK, ""), "");
+}
+
+#[test]
 fn an_instance_lists_fetch_and_search_under_the_names_the_host_derives() {
     let loaded = loaded();
     let pack = loaded.new_pack(PACK).expect("the Pack instance is made");

@@ -24,16 +24,122 @@ use crate::config::FetchConfig;
 use crate::fetch::{FetchClient, WebFetch};
 use crate::search::WebSearch;
 
+/// The Pack's name. Its Pack id is `web`, so a prompt reaches its tools as
+/// `web/fetch` and `web/search`.
+const PACK_NAME: &str = "runvil/web";
+
 /// The Pack's name and description. Its name is `runvil/web`, so its Pack
 /// id is `web`, and a prompt reaches its tools as `web/fetch` and
 /// `web/search`.
-const INFO: PackInfo = PackInfo::new("runvil/web").description("Search the web and fetch pages");
+const INFO: PackInfo = PackInfo::new(PACK_NAME).description("Search the web and fetch pages");
 
 /// The fetch tool's name within the Pack, the last segment of its Lua id.
 const FETCH: &str = "fetch";
 
 /// The search tool's name within the Pack, the last segment of its Lua id.
 const SEARCH: &str = "search";
+
+/// Prompt-authoring notes for `web/fetch`, served through [`Plugin::tool_help`].
+const FETCH_HELP: &str = r#"# Usage
+
+Call from Lua with `tools.call("web/fetch", { url = "https://example.com/" })` or offer to the model with `tools.offer("web/fetch")` (default model wire name: `web_fetch`).
+
+```lua
+local page = tools.call("web/fetch", {
+  url = "https://example.com/article",
+  max_chars = 12000,
+  raw = false,
+})
+```
+
+# Output Format
+
+Returns trusted plain text made of three header lines, a blank line, and the body text:
+
+```text
+url: https://example.com/article
+truncated: false
+extraction: readability
+
+<markdown or verbatim text>
+```
+
+- `url:` is the final URL after redirects, cleaned by stripping `#fragment`, default ports (80 and 443), and tracking query parameters while keeping other query parameters. The outbound `GET` sends the caller's original query string unchanged.
+- `truncated:` is `true` when the body was cut on a character boundary at 40,000 characters (or `max_chars` when smaller, clamped to 40,000) or when a flat `text/*` response exceeded the 8 MiB body cap.
+- `extraction:` names how the body was produced:
+  - `readability`: main article extracted from HTML (`text/html`, `application/xhtml+xml`) and rendered to Markdown.
+  - `raw-html`: whole HTML document rendered to Markdown (skipping `script` and `style` elements), used when `raw` is `true`, when the extracted article is empty, or when the extracted article is small relative to the page and the whole page fits within `max_chars`. Relative links and image sources resolve to absolute URLs against the page's `<base href>` or cleaned final URL.
+  - `plain`: non-HTML text (`text/*`, `application/json`, `application/xml`, and `+json` or `+xml` subtypes) decoded using the declared `Content-Type` charset (defaulting to UTF-8) and returned verbatim. Binary types and responses missing `Content-Type` are refused.
+
+# SSRF Policy and Limits
+
+Enforces a fixed built-in policy on the initial URL and every redirect hop:
+
+- Scheme: `https` only; ports 80 and 443 only; URLs up to 2,000 characters; userinfo (`user:pass@`) is refused.
+- Hosts: domain names only (bare IP-literal hosts are refused); every resolved IP is checked at connection time and only public IP addresses are allowed (private, loopback, link-local, and other non-public ranges are dropped without revealing resolved addresses).
+- Redirects: at most 5 redirects followed; `https` to `http` downgrades are refused.
+- Body and timeouts: 8 MiB decompressed body cap (HTML, JSON, and XML over 8 MiB are refused; flat `text/*` is truncated at 8 MiB); 5 second TCP connect timeout per hop; 20 second total request timeout.
+- Requests connect directly without ambient proxies, cookies, automatic `Referer` headers, or default credentials.
+
+# Failures
+
+- Hard failures: invalid arguments, policy-refused URLs (unparseable URL, over 2,000 characters, userinfo, disallowed port, IP-literal host, or a host resolving outside public IP ranges), and unfinished fetch tasks. On `Caller::Script` (`tools.call`), these return a `ToolError`; on `Caller::Model`, the error message is returned as trusted plain text.
+- Soft failures: HTTP error statuses, timeouts, network and DNS errors, refused redirects, disallowed schemes (such as `http`), oversized responses, unsupported or missing `Content-Type`, and unknown charsets. These return as trusted plain text for both script and model callers.
+"#;
+
+/// Prompt-authoring notes for `web/search`, served through [`Plugin::tool_help`].
+const SEARCH_HELP: &str = r#"# Usage
+
+Call from Lua with `tools.call("web/search", { query = "..." })` and decode the returned JSON string with `json.decode`, or offer to the model with `tools.offer("web/search")` (default model wire name: `web_search`).
+
+```lua
+local raw = tools.call("web/search", {
+  query = "rust async runtime",
+  count = 5,
+})
+local data = json.decode(raw)
+for _, item in ipairs(data.results) do
+  -- item.title, item.url, item.description
+end
+```
+
+# Output Format
+
+Returns trusted compact JSON with the normalized query and result list:
+
+```json
+{
+  "query": "rust async runtime",
+  "results": [
+    {
+      "title": "Tokio",
+      "url": "https://tokio.rs/",
+      "description": "An asynchronous runtime for Rust.",
+      "age": "2 days ago",
+      "site_name": "tokio.rs",
+      "extra_snippets": ["Additional matching excerpt."]
+    }
+  ]
+}
+```
+
+- Every result includes `title`, `url`, and `description`.
+- Optional fields `age`, `site_name`, and `extra_snippets` appear when supplied by the backend.
+- Parse the returned string with `json.decode` before reading fields in Lua.
+
+# Host Resource and Normalization
+
+- Requires a version 1 `runvil/web-search` entry in the Host's resources targeting either the Runvil Gateway (`url`, optional `api_key`, optional `max_rps`) or direct Brave Web Search (`provider: "brave"`, `api_key`, optional `base_url`, optional `max_rps`).
+- All Packs in one Plugin instance share one client, connection pool, and rate limiter (direct Brave defaults to 1.0 request per second; Gateway entries are unpaced by default). Search requests honor system proxy settings.
+- Result URLs are cleaned by removing `#fragment`, default ports, and tracking query parameters (such as `utm_*`, `fbclid`, `gclid`, and `srsltid`), deduplicated on identical cleaned URLs, filtered by `include_domains` and `exclude_domains`, and capped at 2 results per host (grouping a www prefix with its bare host).
+- Requests enforce a 30 second timeout and response size caps of 256 KiB from the Gateway or 8 MiB from Brave. Unknown arguments are rejected.
+
+# Failures
+
+- On `Caller::Script` (`tools.call`), failures return a `ToolError`: `InvalidArguments` for schema and bound checks (run before reading Host resources) or backend-specific argument errors; `Transport` when `runvil/web-search` is absent or the request fails or times out; `Backend` for non-success upstream responses or invalid replies; and `Other` for non-version-1 resource entries or unfinished search tasks.
+- On `Caller::Model`, every `ToolError` is returned as trusted plain text holding the error message.
+- Configured API keys are redacted from upstream error bodies and excluded from outputs and diagnostics.
+"#;
 
 /// The Plugin instance the Host holds while the Plugin is loaded. It
 /// holds what every run shares: the two clients and the runtime that runs
@@ -113,6 +219,17 @@ impl Plugin for Web {
             fetch: self.fetch.tool(self.requests.handle().clone()),
             search: WebSearch::new(self.search.clone(), self.requests.handle().clone()),
         }))
+    }
+
+    fn tool_help(&self, pack: &str, tool: &str) -> &str {
+        if pack != PACK_NAME {
+            return "";
+        }
+        match tool {
+            FETCH => FETCH_HELP,
+            SEARCH => SEARCH_HELP,
+            _ => "",
+        }
     }
 }
 

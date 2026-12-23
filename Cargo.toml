@@ -9,12 +9,12 @@ license = "BSL-1.0"
 [workspace.dependencies]
 # The Plugin SDK at contract 0.11, pinned to a commit. A Host loads this
 # Plugin only when its Harness speaks the same contract version.
-runvil-plugin-sdk = { version = "0.11.0", git = "https://github.com/cppalliance/runvil-plugin-api", rev = "f962f49bb090d786df985c78e51b75c67770a9b1" }
+runvil-plugin-sdk = { version = "0.11.0", git = "https://github.com/cppalliance/runvil-plugin-api", rev = "651222ab5983b478bdcd775b36d76eeaee90de2b" }
 # The web search client, its `runvil/web-search` resource entry, its
 # request and result types, and `clean_web_url`, from
 # `cppalliance/runvil-core`, pinned to a commit. Turning default features
 # off leaves out local Gateway file discovery and its platform crates.
-runvil-client = { version = "0.3.0", git = "https://github.com/cppalliance/runvil-core", rev = "838ba84dbcda3783e92178e14aba185a3f75a2cc", default-features = false }
+runvil-client = { version = "0.3.0", git = "https://github.com/cppalliance/runvil-core", rev = "223ee143ff0c18b45277b0fcc68ad333fcddd64d", default-features = false }
 # The fetch tool's HTTP client, over rustls with one crypto backend,
 # aws-lc-rs. reqwest 0.13 has no feature that picks `ring`, and CI checks
 # that `ring` stays out of the workspace's normal dependency graph. Root

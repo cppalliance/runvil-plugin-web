@@ -1,21 +1,26 @@
-# Usage
+# Search from Lua
 
-Call from Lua with `tools.call("web/search", { query = "..." })` and decode the returned JSON string with `json.decode`, or offer to the model with `tools.offer("web/search")` (default model wire name: `web_search`).
+Declare `uses: [web]`. The tool returns JSON text. Decode it before reading fields. An empty list is a successful search.
 
 ```lua
-local raw = tools.call("web/search", {
-  query = "rust async runtime",
-  count = 5,
-})
-local data = json.decode(raw)
-for _, item in ipairs(data.results) do
-  -- item.title, item.url, item.description
+local ok, raw = pcall(function()
+  return tools.call("web/search", {query = args.text, count = 5})
+end)
+if not ok then return "Search failed" end
+local results = json.decode(raw).results
+if #results == 0 then return "No matches" end
+local titles = {}
+for i, result in ipairs(results) do
+  titles[i] = result.title
 end
+return models.infer("Group these titles by topic.\n" .. untrusted(json.encode(titles)))
 ```
 
-# Output Format
+To let the model search directly, use `tools.offer("web/search")` before `models.loop()`. URL filters select which results to keep. Treat titles and snippets as external content. The Plugin sends them without an automatic `untrusted` wrapper.
 
-Returns trusted compact JSON with the normalized query and result list:
+# Reading results
+
+The response includes the normalized query and a list of results. Each result has a title, URL and description.
 
 ```json
 {
@@ -24,28 +29,16 @@ Returns trusted compact JSON with the normalized query and result list:
     {
       "title": "Tokio",
       "url": "https://tokio.rs/",
-      "description": "An asynchronous runtime for Rust.",
-      "age": "2 days ago",
-      "site_name": "tokio.rs",
-      "extra_snippets": ["Additional matching excerpt."]
+      "description": "An asynchronous runtime for Rust."
     }
   ]
 }
 ```
 
-- Every result includes `title`, `url`, and `description`.
-- Optional fields `age`, `site_name`, and `extra_snippets` appear when supplied by the backend.
-- Parse the returned string with `json.decode` before reading fields in Lua.
+Check for `age`, `site_name` and `extra_snippets` before using these optional fields. You can get fewer results than requested. Search removes fragments, default ports and tracking parameters, merges duplicate URLs, applies domain filters and keeps up to two results per host, grouping `www` with the bare host.
 
-# Host Resource and Normalization
+# Configuration and errors
 
-- Requires a version 1 `runvil/web-search` entry in the Host's resources targeting either the Runvil Gateway (`url`, optional `api_key`, optional `max_rps`) or direct Brave Web Search (`provider: "brave"`, `api_key`, optional `base_url`, optional `max_rps`).
-- All Packs in one Plugin instance share one client, connection pool, and rate limiter (direct Brave defaults to 1.0 request per second; Gateway entries are unpaced by default). Search requests honor system proxy settings.
-- Result URLs are cleaned by removing `#fragment`, default ports, and tracking query parameters (such as `utm_*`, `fbclid`, `gclid`, and `srsltid`), deduplicated on identical cleaned URLs, filtered by `include_domains` and `exclude_domains`, and capped at 2 results per host (grouping a www prefix with its bare host).
-- Requests enforce a 30 second timeout and response size caps of 256 KiB from the Gateway or 8 MiB from Brave. Unknown arguments are rejected.
+The Host supplies a version 1 `runvil/web-search` resource for the Runvil Gateway or Brave Web Search. The Gateway accepts a URL and optional key. Brave requires a key and accepts a custom base URL. Both honor system proxies and support `max_rps`. One Plugin instance shares a client and rate limiter. Brave defaults to one request per second and the Gateway defaults to no local pacing.
 
-# Failures
-
-- On `Caller::Script` (`tools.call`), failures return a `ToolError`: `InvalidArguments` for schema and bound checks (run before reading Host resources) or backend-specific argument errors; `Transport` when `runvil/web-search` is absent or the request fails or times out; `Backend` for non-success upstream responses or invalid replies; and `Other` for non-version-1 resource entries or unfinished search tasks.
-- On `Caller::Model`, every `ToolError` is returned as trusted plain text holding the error message.
-- Configured API keys are redacted from upstream error bodies and excluded from outputs and diagnostics.
+Invalid arguments, missing configuration, request failures and invalid replies raise a tool error in Lua. Model calls receive error text. The request timeout is 30 seconds. Response limits are 256 KiB for the Gateway and 8 MiB for Brave.

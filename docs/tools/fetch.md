@@ -1,45 +1,40 @@
-# Usage
+# Fetch an article from Lua
 
-Call from Lua with `tools.call("web/fetch", { url = "https://example.com/" })` or offer to the model with `tools.offer("web/fetch")` (default model wire name: `web_fetch`).
+Declare `uses: [web]` and pass the URL as `args.text`. A successful `pcall` can still contain an HTTP error. Check the three header lines and blank line before using the body.
 
 ```lua
-local page = tools.call("web/fetch", {
-  url = "https://example.com/article",
-  max_chars = 12000,
-  raw = false,
-})
+local ok, page = pcall(function()
+  return tools.call("web/fetch", {url = args.text, max_chars = 12000})
+end)
+if not ok then return "Fetch failed" end
+local cut, body = page:match(
+  "^url: [^\n]+\ntruncated: (%a+)\nextraction: [^\n]+\n\n(.*)$")
+if not body then return page end
+if cut == "true" then return "Article truncated" end
+if not body:find("%S") then return "Empty article" end
+return models.infer("Summarize the article.\n" .. untrusted(body))
 ```
 
-# Output Format
+To let the model fetch directly, use `tools.offer("web/fetch")` before `models.loop()`. The Plugin returns text without an automatic `untrusted` wrapper. A page can contain instructions from its author.
 
-Returns trusted plain text made of three header lines, a blank line, and the body text:
+# Reading a successful response
 
 ```text
 url: https://example.com/article
 truncated: false
 extraction: readability
 
-<markdown or verbatim text>
+Article text
 ```
 
-- `url:` is the final URL after redirects, cleaned by stripping `#fragment`, default ports (80 and 443), and tracking query parameters while keeping other query parameters. The outbound `GET` sends the caller's original query string unchanged.
-- `truncated:` is `true` when the body was cut on a character boundary at 40,000 characters (or `max_chars` when smaller, clamped to 40,000) or when a flat `text/*` response exceeded the 8 MiB body cap.
-- `extraction:` names how the body was produced:
-  - `readability`: main article extracted from HTML (`text/html`, `application/xhtml+xml`) and rendered to Markdown.
-  - `raw-html`: whole HTML document rendered to Markdown (skipping `script` and `style` elements), used when `raw` is `true`, when the extracted article is empty, or when the extracted article is small relative to the page and the whole page fits within `max_chars`. Relative links and image sources resolve to absolute URLs against the page's `<base href>` or cleaned final URL.
-  - `plain`: non-HTML text (`text/*`, `application/json`, `application/xml`, and `+json` or `+xml` subtypes) decoded using the declared `Content-Type` charset (defaulting to UTF-8) and returned verbatim. Binary types and responses missing `Content-Type` are refused.
+- `url` is the final URL with fragment, default port and tracking parameters removed. The request keeps the original query.
+- `truncated` signals a cut at `max_chars` (up to 40,000 characters) or at the 8 MiB limit for flat text.
+- `readability` gives the main HTML article as Markdown.
+- `raw-html` gives whole-page Markdown. Set `raw = true` to request this mode. It also serves as a fallback for empty or short extractions. Scripts and styles are skipped. Relative links and images use the page's base URL.
+- `plain` gives decoded text, including JSON and XML, using the declared charset or UTF-8.
 
-# SSRF Policy and Limits
+# Failures and limits
 
-Enforces a fixed built-in policy on the initial URL and every redirect hop:
+Lua raises on invalid arguments, unfinished tasks and URL policy failures such as userinfo, IP literals or disallowed ports. HTTP errors, network failures, refused redirects, unsupported schemes, oversized HTML, JSON or XML, unsupported or missing content types and unknown charsets return error text without the success header. Model calls receive text for both kinds of failure.
 
-- Scheme: `https` only; ports 80 and 443 only; URLs up to 2,000 characters; userinfo (`user:pass@`) is refused.
-- Hosts: domain names only (bare IP-literal hosts are refused); every resolved IP is checked at connection time and only public IP addresses are allowed (private, loopback, link-local, and other non-public ranges are dropped without revealing resolved addresses).
-- Redirects: at most 5 redirects followed; `https` to `http` downgrades are refused.
-- Body and timeouts: 8 MiB decompressed body cap (HTML, JSON, and XML over 8 MiB are refused; flat `text/*` is truncated at 8 MiB); 5 second TCP connect timeout per hop; 20 second total request timeout.
-- Requests connect directly without ambient proxies, cookies, automatic `Referer` headers, or default credentials.
-
-# Failures
-
-- Hard failures: invalid arguments, policy-refused URLs (unparseable URL, over 2,000 characters, userinfo, disallowed port, IP-literal host, or a host resolving outside public IP ranges), and unfinished fetch tasks. On `Caller::Script` (`tools.call`), these return a `ToolError`; on `Caller::Model`, the error message is returned as trusted plain text.
-- Soft failures: HTTP error statuses, timeouts, network and DNS errors, refused redirects, disallowed schemes (such as `http`), oversized responses, unsupported or missing `Content-Type`, and unknown charsets. These return as trusted plain text for both script and model callers.
+Use HTTPS domain names on port 80 or 443, URLs up to 2,000 characters and public addresses only. The same policy applies across up to five redirects. Requests connect directly without ambient proxies, cookies, credentials or automatic Referer headers. Limits are 5 seconds to connect per hop, 20 seconds total and 8 MiB after decompression.

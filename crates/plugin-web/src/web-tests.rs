@@ -345,6 +345,21 @@ fn the_fetch_tools_schema_is_the_one_a_model_reads_under_the_default_policy() {
 }
 
 #[test]
+fn help_and_execution_list_the_same_schemas_under_the_loaded_policy() {
+    let web = Web::with_fetch_config(loopback_policy()).expect("the Plugin loads");
+    let tools = web.tools(PACK);
+    assert!(web.tools("other/pack").is_empty());
+    assert_eq!(tools.len(), 2);
+    assert_eq!(
+        tools[0].input_schema["properties"]["max_chars"]["maximum"],
+        LOOPBACK_MAX_CHARS
+    );
+    assert_eq!(tools[1].input_schema["required"], json!(["query"]));
+    let pack = web.new_pack(PACK).expect("the Pack instance is made");
+    assert_eq!(tools, pack.tools());
+}
+
+#[test]
 fn a_custom_fetch_policy_reaches_the_fetch_tools_schema() {
     let loaded = loaded_for_loopback();
     let pack = loaded.new_pack(PACK).expect("the Pack instance is made");

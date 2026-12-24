@@ -46,14 +46,18 @@ const SEARCH: &str = "search";
 pub struct Web {
     /// The hardened client every fetch goes through, built once, so every
     /// run shares one connection pool.
-    fetch: FetchClient,
+    fetch: WebFetch,
     /// The client every search goes through, built once, so every run
     /// shares its connection pools and its rate limiter.
-    search: WebSearchClient,
+    search: WebSearch,
     /// Runs every request, fetch and search alike: a call spawns its
     /// work here and awaits the task. Two worker threads, with I/O and
     /// time on. Dropping the instance drops it, which joins its threads,
     /// so an unload leaves no thread behind.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "owns the runtime until the Plugin unloads")
+    )]
     requests: Runtime,
 }
 
@@ -91,8 +95,8 @@ impl Web {
                 ))
             })?;
         Ok(Web {
-            fetch,
-            search,
+            fetch: fetch.tool(requests.handle().clone()),
+            search: WebSearch::new(search, requests.handle().clone()),
             requests,
         })
     }
@@ -114,9 +118,17 @@ impl Plugin for Web {
 
     fn new_pack(&self, _pack: &str) -> Result<Box<dyn Pack>, Refusal> {
         Ok(Box::new(WebPack {
-            fetch: self.fetch.tool(self.requests.handle().clone()),
-            search: WebSearch::new(self.search.clone(), self.requests.handle().clone()),
+            fetch: self.fetch.clone(),
+            search: self.search.clone(),
         }))
+    }
+
+    fn tools(&self, pack: &str) -> Vec<ToolInfo> {
+        if pack == PACK_NAME {
+            tools(&self.fetch, &self.search)
+        } else {
+            Vec::new()
+        }
     }
 
     fn tool_help(&self, pack: &str, tool: &str) -> &str {
@@ -140,20 +152,17 @@ struct WebPack {
     search: WebSearch,
 }
 
+/// The catalog for both Plugin help and execution, under the loaded fetch policy.
+fn tools(fetch: &WebFetch, search: &WebSearch) -> Vec<ToolInfo> {
+    vec![
+        ToolInfo::new(FETCH, fetch.description(), fetch.parameters_schema()),
+        ToolInfo::new(SEARCH, search.description(), search.parameters_schema()),
+    ]
+}
+
 impl Pack for WebPack {
     fn tools(&self) -> Vec<ToolInfo> {
-        vec![
-            ToolInfo::new(
-                FETCH,
-                self.fetch.description(),
-                self.fetch.parameters_schema(),
-            ),
-            ToolInfo::new(
-                SEARCH,
-                self.search.description(),
-                self.search.parameters_schema(),
-            ),
-        ]
+        tools(&self.fetch, &self.search)
     }
 
     fn call<'a>(&'a self, call: ToolCall<'a>) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {

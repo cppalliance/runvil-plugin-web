@@ -47,8 +47,8 @@ pub struct Web {
     /// The hardened client every fetch goes through, built once, so every
     /// run shares one connection pool.
     fetch: WebFetch,
-    /// The client every search goes through, built once, so every run
-    /// shares its connection pools and its rate limiter.
+    /// Built once so all runs share the client's connection pools and
+    /// one limiter per Brave key. Gateway requests use separate timing.
     search: WebSearch,
     /// Runs every request, fetch and search alike: a call spawns its
     /// work here and awaits the task. Two worker threads, with I/O and
@@ -144,9 +144,8 @@ impl Plugin for Web {
 }
 
 /// One run's instance of the Pack: its two tools, `fetch` and `search`.
-/// It holds only what every run shares: a clone of each client, sharing
-/// the fetch client's connection pool and the search client's connection
-/// pools and rate limiter, plus the handle of the Plugin's runtime.
+/// Each tool clones the loaded Plugin's client and runtime handle, so
+/// creating a Pack preserves the pacing of searches already in progress.
 struct WebPack {
     fetch: WebFetch,
     search: WebSearch,

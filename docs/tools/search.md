@@ -39,6 +39,12 @@ Check for `age`, `site_name` and `extra_snippets` before using these optional fi
 
 # Configuration and errors
 
-The Host supplies a version 1 `runvil/web-search` resource for the Runvil Gateway or Brave Web Search. The Gateway accepts a URL and optional key. Brave requires a key and accepts a custom base URL. Both honor system proxies and support `max_rps`. One Plugin instance shares a client and rate limiter. Brave defaults to one request per second and the Gateway defaults to no local pacing.
+The Host supplies a version 1 `runvil/web-search` resource. The Runvil Gateway accepts a URL and optional key. Direct Brave Web Search requires a key and accepts a custom base URL. Both honor system proxies and support `max_rps`. Brave defaults to one request per second. The Gateway has separate timing and defaults to unpaced requests.
 
-Invalid arguments, missing configuration, request failures and invalid replies raise a tool error in Lua. Model calls receive error text. The request timeout is 30 seconds. Response limits are 256 KiB for the Gateway and 8 MiB for Brave.
+Every Plugin that receives the direct resource can read the Brave key. The Host must share it only with trusted Plugins. Agent keeps the resource for the active run. The next run picks up a key rotation or removal.
+
+The loaded Web Plugin's client uses one limiter per Brave key across Hosts, prompts and Packs. Each attempt, including a retry, respects that key's spacing and any cooldown Brave requested. Changing `base_url` or `max_rps` preserves an existing wait. A new key can proceed independently. Switching back to the first key resumes its remaining wait.
+
+The initial wait happens before the 30-second timeout for the HTTP exchange, which includes retries. Cancelling a queued search leaves the next opportunity to send available to other callers. A cooldown can outlast the call that triggered it.
+
+Invalid arguments, missing configuration, request failures and invalid replies raise a tool error in Lua. Model calls receive error text. Response limits are 256 KiB for the Gateway and 8 MiB for Brave.

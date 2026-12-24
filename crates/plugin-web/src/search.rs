@@ -28,10 +28,9 @@ const MAX_DOMAINS: usize = 20;
 /// either the Runvil Gateway or Brave Web Search as named by the Host's
 /// `runvil/web-search` resource entry.
 ///
-/// It holds a clone of the Plugin's shared [`WebSearchClient`], so every
-/// run shares its connection pools and its slot-reservation rate limiter,
-/// and the handle of the Plugin's runtime, which every search is spawned
-/// onto.
+/// Clones of the loaded Plugin's [`WebSearchClient`] share connection
+/// pools and one limiter per Brave key. The client handles spacing and
+/// cooldown for initial attempts and retries on the Plugin's runtime.
 #[derive(Debug, Clone)]
 pub(crate) struct WebSearch {
     /// The shared client every search goes through.
@@ -119,7 +118,8 @@ impl WebSearch {
     /// Validates `args`, reads where the search goes from `resources`, the
     /// JSON text of the Host's resources, runs the search on the Plugin's
     /// runtime, and returns the results as trusted compact JSON. Dropping
-    /// the returned future aborts the search.
+    /// the returned future aborts the search. While queued, the call can
+    /// be cancelled without delaying the next send for that Brave key.
     ///
     /// # Errors
     /// Returns a [`ToolError`] for invalid arguments, for resources whose

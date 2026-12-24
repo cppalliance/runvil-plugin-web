@@ -104,7 +104,7 @@
 //! backend rules such as country and language codes. On the direct Brave
 //! path, the client validates two-letter ASCII country codes, two- or
 //! three-letter ASCII language codes, and multi-label domain names
-//! before acquiring a rate-limit slot, cleans HTML markup and character
+//! before waiting to send, cleans HTML markup and character
 //! references, caps titles at 512 characters, descriptions at 2,048
 //! characters, and `extra_snippets` at 3 snippets of 600 characters
 //! each, canonicalizes result URLs with [`runvil_client::clean_web_url`]
@@ -127,8 +127,9 @@
 //!   is read, so invalid arguments fail the same way under every Host.
 //! - A transport failure, when the Host offers no web search, with
 //!   `web_search: the host offers no web search right now`, when the
-//!   request or response read fails, and when the 30-second deadline
-//!   passes (`web_search: request timed out`).
+//!   request or response read fails, and when the 30-second exchange
+//!   timeout expires (`web_search: request timed out`). The timer starts
+//!   after the initial wait to send and includes retries.
 //! - A backend failure, when the Gateway or Brave answers a non-success
 //!   status, and when it answers a reply the client rejects: one over
 //!   the size cap (256 KiB from the Gateway, 8 MiB from Brave), one that
@@ -170,7 +171,8 @@
 //!   request omits `Authorization` so a loopback Gateway admits the
 //!   caller.
 //!
-//! A direct Brave entry names Brave Web Search:
+//! A direct Brave entry names Brave Web Search. Every Plugin receiving
+//! these resources can read the key, so the Host must trust each one:
 //!
 //! ```text
 //! {"runvil/web-search":{"api_key":"...","base_url":"https://api.search.brave.com/res/v1","max_rps":1.0,"provider":"brave","version":1}}
@@ -182,14 +184,19 @@
 //!   `https://api.search.brave.com/res/v1`.
 //! - `max_rps` is optional on both entry shapes. Direct Brave defaults
 //!   to `1.0` request per second; Gateway entries default to unpaced.
-//!   [`Web`] owns one shared [`runvil_client::WebSearchClient`], so
-//!   concurrent searches across runs share its connection pools and its
-//!   slot-reservation rate limiter.
+//!
+//! Each loaded [`Web`] owns one [`runvil_client::WebSearchClient`].
+//! Packs across Hosts and prompts share its connection pools and one
+//! limiter per Brave key. Every attempt, including a retry, respects the
+//! key's spacing and cooldown. A new URL or rate preserves a wait already
+//! in effect. A different key proceeds independently, as does the Gateway.
+//! Switching back to the first key honors its remaining wait.
 //!
 //! When a Host leaves the `runvil/web-search` entry out, the Pack and
 //! its fetch tool work normally, and a search fails as a transport error
 //! when called. Each call reads the entry it was lent, so a Host can
-//! update where the next search goes between calls.
+//! update where the next search goes between calls. Agent keeps the
+//! resource for the active run and applies key changes to new runs.
 //!
 //! The search client honors the system's proxy settings, read when the
 //! Plugin loads (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`,
@@ -212,7 +219,9 @@
 //! While the request is in flight, the call is parked: its step ended
 //! pending, and the Host sends the next step once the task ends, which
 //! wakes the call. A call the Host abandons drops its future, which
-//! aborts the task, and the connection closes with the task.
+//! aborts the task. Cancelling a queued search leaves the next send
+//! available to other callers. A cooldown that Brave has already reported
+//! still applies to that key.
 //!
 //! The runtime has two worker threads, which drive the sockets and the
 //! timers of every request, and it starts more threads for blocking
@@ -248,7 +257,7 @@
 //!   resources without a valid version-1 entry a call sends nothing.
 //! - [`Web`] owns one [`runvil_client::WebSearchClient`], cloned into
 //!   every Pack instance, so concurrent searches share its HTTP
-//!   connection pools and its slot-reservation rate limiter.
+//!   connection pools and one limiter per Brave key.
 //! - Keys are never printed. `runvil-client` keeps `api_key` in
 //!   `SecretString`, sends it only in the outbound authentication header
 //!   (`Authorization` for a Gateway, `X-Subscription-Token` for Brave,

@@ -14,7 +14,7 @@ runvil-plugin-sdk = { version = "0.12.0", git = "https://github.com/cppalliance/
 # request and result types, and `clean_web_url`, from
 # `cppalliance/runvil-core`, pinned to a commit. Turning default features
 # off leaves out local Gateway file discovery and its platform crates.
-runvil-client = { version = "0.3.0", git = "https://github.com/cppalliance/runvil-core", rev = "3765699657f0920193ab86a579710f18ca9e4c35", default-features = false }
+runvil-client = { version = "0.3.0", git = "https://github.com/cppalliance/runvil-core", rev = "318823b058a9c73608a46bfef1c930e8843066b9", default-features = false }
 # The fetch tool's HTTP client, over rustls with one crypto backend,
 # aws-lc-rs. reqwest 0.13 has no feature that picks `ring`, and CI checks
 # that `ring` stays out of the workspace's normal dependency graph. Root

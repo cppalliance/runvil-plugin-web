@@ -43,7 +43,7 @@ The Host supplies a version 1 `runvil/web-search` resource. The Runvil Gateway a
 
 Every Plugin that receives the direct resource can read the Brave key. The Host must share it only with trusted Plugins. Agent keeps the resource for the active run. The next run picks up a key rotation or removal.
 
-The loaded Web Plugin's client uses one limiter per Brave key across Hosts, prompts and Packs. Each attempt, including a retry, respects that key's spacing and any cooldown Brave requested. Changing `base_url` or `max_rps` preserves an existing wait. A new key can proceed independently. Switching back to the first key resumes its remaining wait.
+The loaded Web Plugin's client uses one limiter per Brave key across Hosts, prompts and Packs. Each request that sends the key, including a retry or a same-origin redirect, respects that key's spacing and cooldown. Brave can specify `Retry-After` in seconds or as an HTTP date. Changing `base_url` or `max_rps` preserves an existing wait. A new key can proceed independently. Switching back to the first key resumes its remaining wait.
 
 The initial wait happens before the 30-second timeout for the HTTP exchange, which includes retries. Cancelling a queued search leaves the next opportunity to send available to other callers. A cooldown can outlast the call that triggered it.
 

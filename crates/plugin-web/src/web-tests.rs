@@ -605,7 +605,7 @@ fn dropping_the_instance_ends_every_thread_of_its_runtime() {
         .map(|_| {
             let (release, released) = mpsc::channel::<()>();
             let (ended, marked) = (Arc::clone(&ended), marked.clone());
-            web.requests.spawn(async move {
+            web.requests.handle.spawn(async move {
                 mark_this_thread(&ended);
                 let _ = marked.send(());
                 let _ = released.recv_timeout(WAIT);
@@ -621,7 +621,7 @@ fn dropping_the_instance_ends_every_thread_of_its_runtime() {
     drop(releases);
 
     let ended_at_work = Arc::clone(&ended);
-    web.requests.spawn_blocking(move || {
+    web.requests.handle.spawn_blocking(move || {
         mark_this_thread(&ended_at_work);
         let _ = marked.send(());
         thread::sleep(IN_FLIGHT);
@@ -645,3 +645,11 @@ fn dropping_the_instance_ends_every_thread_of_its_runtime() {
 
 #[path = "web-tests-search.rs"]
 mod search;
+
+#[test]
+fn application_settings_are_objects_and_an_absent_search_grant_stays_absent() {
+    assert!(Web::load_with("null").is_err());
+    assert!(Web::load_with("{ }").unwrap().startup.is_none());
+    let web = Web::load_with(r#"{"providers":{}}"#).unwrap();
+    assert_eq!(web.startup.as_deref(), Some("{}"));
+}

@@ -18,7 +18,7 @@ use runvil_plugin_sdk::{
     ToolInfo, ToolOutput,
 };
 use serde_json::Value;
-use tokio::runtime::Runtime;
+use tokio::runtime::Handle;
 
 use crate::config::FetchConfig;
 use crate::fetch::{FetchClient, WebFetch};
@@ -68,22 +68,53 @@ pub struct Web {
     requests: Requests,
 }
 
-struct Requests(Option<Runtime>);
+// The Host owns the only shutdown handle. Tasks on this private runtime
+// receive client data and never retain Web or Requests. Unload can therefore
+// join the owner even when called from another runtime's worker.
+struct Requests {
+    handle: Handle,
+    stop: std::sync::mpsc::Sender<()>,
+    owner: Option<std::thread::JoinHandle<()>>,
+}
 
-#[cfg(test)]
-impl std::ops::Deref for Requests {
-    type Target = Runtime;
-    fn deref(&self) -> &Runtime {
-        self.0.as_ref().unwrap()
+impl Requests {
+    fn start() -> Result<Self, Refusal> {
+        let (ready, started) = std::sync::mpsc::sync_channel(1);
+        let (stop, stopped) = std::sync::mpsc::channel();
+        let owner = std::thread::Builder::new()
+            .name("plugin-web-owner".into())
+            .spawn(move || {
+                let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .thread_name("plugin-web-requests")
+                    .enable_io()
+                    .enable_time()
+                    .build()
+                else {
+                    return;
+                };
+                if ready.send(runtime.handle().clone()).is_ok() {
+                    let _ = stopped.recv();
+                }
+            })
+            .map_err(|_| Refusal::new("web could not start the runtime owner"))?;
+        let Ok(handle) = started.recv() else {
+            let _ = owner.join();
+            return Err(Refusal::new("web could not start request workers"));
+        };
+        Ok(Self {
+            handle,
+            stop,
+            owner: Some(owner),
+        })
     }
 }
 
 impl Drop for Requests {
     fn drop(&mut self) {
-        // The last Host may be released on an async worker. A runtime
-        // must finish joining its workers before its library can unload.
-        if let Some(runtime) = self.0.take() {
-            let _ = std::thread::spawn(move || drop(runtime)).join();
+        let _ = self.stop.send(());
+        if let Some(owner) = self.owner.take() {
+            let _ = owner.join();
         }
     }
 }
@@ -110,22 +141,12 @@ impl Web {
                 chain(&error)
             ))
         })?;
-        let requests = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("plugin-web-requests")
-            .enable_io()
-            .enable_time()
-            .build()
-            .map_err(|error| {
-                Refusal::new(format!(
-                    "web could not start the threads that run its requests: {error}"
-                ))
-            })?;
+        let requests = Requests::start()?;
         Ok(Web {
             startup: None,
-            fetch: fetch.tool(requests.handle().clone()),
-            search: WebSearch::new(search, requests.handle().clone()),
-            requests: Requests(Some(requests)),
+            fetch: fetch.tool(requests.handle.clone()),
+            search: WebSearch::new(search, requests.handle.clone()),
+            requests,
         })
     }
 }
@@ -145,15 +166,15 @@ impl Plugin for Web {
     }
 
     fn load_with(credentials: &str) -> Result<Web, Refusal> {
-        let mut web = Self::load()?;
-        if credentials != "{}" {
-            let mut input: serde_json::Value = serde_json::from_str(credentials)
+        let mut input: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(credentials)
                 .map_err(|_| Refusal::new("invalid application settings"))?;
-            let mut resource = serde_json::Map::new();
-            if let Some(search) = input.get_mut("runvil/web-search") {
-                resource.insert("runvil/web-search".into(), search.take());
-            }
-            web.startup = Some(serde_json::Value::Object(resource).to_string().into());
+        let mut web = Self::load()?;
+        // An empty object is the legacy SDK load. An application snapshot
+        // without a search grant must never accept credentials from a call.
+        if !input.is_empty() {
+            input.retain(|name, _| name == "runvil/web-search");
+            web.startup = Some(serde_json::Value::Object(input).to_string().into());
         }
         Ok(web)
     }

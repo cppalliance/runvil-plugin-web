@@ -55,7 +55,10 @@ async fn spawn_golden_server() -> u16 {
 async fn fetch(path: &str, raw: bool) -> String {
     let port = spawn_golden_server().await;
     let out = loopback_tool(port)
-        .call(serde_json::json!({ "url": format!("http://localhost:{port}{path}"), "raw": raw }))
+        .call(
+            serde_json::json!({ "url": format!("http://localhost:{port}{path}"), "raw": raw }),
+            None,
+        )
         .await
         .expect("a loopback fetch of a golden page must succeed")
         .text()

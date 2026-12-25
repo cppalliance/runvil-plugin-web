@@ -42,8 +42,15 @@ const SEARCH: &str = "search";
 /// The Plugin instance the Host holds while the Plugin is loaded. It
 /// holds what every run shares: the two clients and the runtime that runs
 /// every request. Nothing outlives the instance.
-#[derive(Debug)]
+impl std::fmt::Debug for Web {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Web").finish_non_exhaustive()
+    }
+}
+
+/// Shared clients and load-time search settings.
 pub struct Web {
+    startup: Option<std::sync::Arc<str>>,
     /// The hardened client every fetch goes through, built once, so every
     /// run shares one connection pool.
     fetch: WebFetch,
@@ -58,7 +65,27 @@ pub struct Web {
         not(test),
         expect(dead_code, reason = "owns the runtime until the Plugin unloads")
     )]
-    requests: Runtime,
+    requests: Requests,
+}
+
+struct Requests(Option<Runtime>);
+
+#[cfg(test)]
+impl std::ops::Deref for Requests {
+    type Target = Runtime;
+    fn deref(&self) -> &Runtime {
+        self.0.as_ref().unwrap()
+    }
+}
+
+impl Drop for Requests {
+    fn drop(&mut self) {
+        // The last Host may be released on an async worker. A runtime
+        // must finish joining its workers before its library can unload.
+        if let Some(runtime) = self.0.take() {
+            let _ = std::thread::spawn(move || drop(runtime)).join();
+        }
+    }
 }
 
 impl Web {
@@ -95,9 +122,10 @@ impl Web {
                 ))
             })?;
         Ok(Web {
+            startup: None,
             fetch: fetch.tool(requests.handle().clone()),
             search: WebSearch::new(search, requests.handle().clone()),
-            requests,
+            requests: Requests(Some(requests)),
         })
     }
 }
@@ -116,8 +144,23 @@ impl Plugin for Web {
         Web::with_fetch_config(FetchConfig::default())
     }
 
+    fn load_with(credentials: &str) -> Result<Web, Refusal> {
+        let mut web = Self::load()?;
+        if credentials != "{}" {
+            let mut input: serde_json::Value = serde_json::from_str(credentials)
+                .map_err(|_| Refusal::new("invalid application settings"))?;
+            let mut resource = serde_json::Map::new();
+            if let Some(search) = input.get_mut("runvil/web-search") {
+                resource.insert("runvil/web-search".into(), search.take());
+            }
+            web.startup = Some(serde_json::Value::Object(resource).to_string().into());
+        }
+        Ok(web)
+    }
+
     fn new_pack(&self, _pack: &str) -> Result<Box<dyn Pack>, Refusal> {
         Ok(Box::new(WebPack {
+            startup: self.startup.clone(),
             fetch: self.fetch.clone(),
             search: self.search.clone(),
         }))
@@ -147,6 +190,7 @@ impl Plugin for Web {
 /// Each tool clones the loaded Plugin's client and runtime handle, so
 /// creating a Pack preserves the pacing of searches already in progress.
 struct WebPack {
+    startup: Option<std::sync::Arc<str>>,
     fetch: WebFetch,
     search: WebSearch,
 }
@@ -171,7 +215,14 @@ impl Pack for WebPack {
             let result = match arguments(call.arguments()) {
                 Ok(args) => match call.tool() {
                     FETCH => self.fetch.call(args).await,
-                    SEARCH => self.search.call(args, call.resources()).await,
+                    SEARCH => {
+                        self.search
+                            .call(
+                                args,
+                                self.startup.as_deref().unwrap_or_else(|| call.resources()),
+                            )
+                            .await
+                    }
                     other => Err(ToolError::new(
                         ToolErrorKind::Other,
                         format!("web has no tool named {other}"),

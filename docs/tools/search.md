@@ -18,6 +18,12 @@ return models.infer("Group these titles by topic.\n" .. untrusted(json.encode(ti
 
 To let the model search directly, use `tools.offer("web/search")` before `models.loop()`. URL filters select which results to keep. Treat titles and snippets as external content. The Plugin sends them without an automatic `untrusted` wrapper.
 
+The Plugin filters direct PDF links and common PDF download parameters
+before returning results. The list can be shorter than the requested count.
+A URL without a file hint can still redirect or respond with a PDF.
+Use another result if `web/fetch` reports an unsupported content type.
+For a known file URL, `web/download` can save the original bytes.
+
 # Reading results
 
 The response includes the normalized query and a list of results. Each result has a title, URL and description.

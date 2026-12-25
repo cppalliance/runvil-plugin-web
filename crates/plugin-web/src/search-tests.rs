@@ -361,3 +361,28 @@ async fn a_call_whose_search_task_is_lost_fails_as_other_and_says_so() {
 mod brave;
 #[path = "search-tests-responses.rs"]
 mod responses;
+
+#[tokio::test]
+async fn search_omits_pdf_files_preserving_other_hits_in_order() {
+    let (mock, _seen) = brave_answering(serde_json::json!([
+        {"url":"https://a.example/filing.PdF?tracking=1#page=4"},
+        {"url":"https://b.example/pdf-guide","title":"PDF files explained"},
+        {"url":"https://c.example/document%2epdf"},
+        {"url":"https://d.example/download?file=brief%2EPDF"},
+        {"url":"https://e.example/report?format=pdf"},
+        {"url":"https://f.example/paper.pdf.html"},
+        {"url":"https://g.example/facts.pdf"}
+    ]))
+    .await;
+    let output = search(
+        &mock.base_url(),
+        serde_json::json!({"query":"filing","count":10}),
+    )
+    .await
+    .expect("search");
+    let data: Value = serde_json::from_str(output.text()).expect("result");
+    let hits = data["results"].as_array().expect("list");
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0]["url"], "https://b.example/pdf-guide");
+    assert_eq!(hits[1]["url"], "https://f.example/paper.pdf.html");
+}

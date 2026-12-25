@@ -145,7 +145,8 @@ impl WebSearch {
                 "web_search: the search task did not finish",
             ));
         };
-        let results = searched.map_err(tool_error)?;
+        let mut results = searched.map_err(tool_error)?;
+        results.results.retain(|hit| !pdf_link(&hit.url));
         let body = serde_json::to_string(&results).map_err(|_| {
             ToolError::new(
                 ToolErrorKind::Other,
@@ -155,6 +156,29 @@ impl WebSearch {
 
         Ok(ToolOutput::trusted(body))
     }
+}
+
+/// Drop links identifying a PDF before any caller sees them. Avoid probing
+/// results over the network or mistaking an article about PDFs for a file.
+fn pdf_link(link: &str) -> bool {
+    let Ok(url) = url::Url::parse(link) else {
+        return false;
+    };
+    let pdf_path = |path: &str| {
+        let path = path.trim_end_matches('/').to_ascii_lowercase();
+        path.rsplit_once('.').is_some_and(|(_, ext)| ext == "pdf") || path.ends_with("%2epdf")
+    };
+    pdf_path(url.path())
+        || url
+            .query_pairs()
+            .any(|(key, value)| match key.to_ascii_lowercase().as_str() {
+                "format" | "type" | "output" => {
+                    value.eq_ignore_ascii_case("pdf")
+                        || value.eq_ignore_ascii_case("application/pdf")
+                }
+                "file" | "filename" | "download" => pdf_path(&value),
+                _ => false,
+            })
 }
 
 /// Maps a [`runvil_client::Error`] from argument validation, resource

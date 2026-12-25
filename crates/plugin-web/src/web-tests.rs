@@ -248,9 +248,15 @@ fn the_plugin_inserts_the_one_pack_runvil_web() {
 }
 
 #[test]
-fn the_pack_has_no_prelude_help_and_all_tools_expose_authoring_notes() {
+fn the_pack_and_all_tools_expose_authoring_notes() {
     let loaded = loaded();
-    assert_eq!(loaded.pack_help(PACK), Ok(String::new()));
+    assert!(
+        loaded
+            .pack_help(PACK)
+            .expect("help")
+            .contains("web.fetch_to_store")
+    );
+    assert!(loaded.packs()[0].lua_prelude.contains("store.write"));
 
     let fetch_help = loaded.tool_help(PACK, "fetch").expect("fetch help loads");
     assert!(!fetch_help.is_empty());
@@ -702,4 +708,35 @@ fn download_preserves_binary_and_html_and_does_not_write_on_failure() {
             html.as_bytes()
         );
     }
+}
+
+#[test]
+fn only_scripts_can_fetch_past_the_model_limit() {
+    let body = format!("<p>{}tail</p>", "word ".repeat(LOOPBACK_MAX_CHARS / 4));
+    let (url, _events) = serve(Reply::Page("200 OK", Box::leak(body.into_boxed_str())));
+    let loaded = loaded_for_loopback();
+    let pack = loaded.new_pack(PACK).expect("pack");
+    let args = json!({"url":url, "full":true}).to_string();
+    assert_eq!(
+        pack.call("fetch", &args),
+        Ok(Ok(ToolOutput::trusted(
+            "web_fetch: full is available only to Lua"
+        )))
+    );
+    let result = pack
+        .start("fetch", &args)
+        .with_caller(Caller::Script)
+        .run()
+        .expect("call")
+        .expect("fetch");
+    assert!(result.text().contains("truncated: false"));
+    assert!(result.text().trim_end().ends_with("tail"));
+    let conflict = json!({"url":url,"full":true,"max_chars":2}).to_string();
+    assert!(
+        pack.start("fetch", &conflict)
+            .with_caller(Caller::Script)
+            .run()
+            .expect("call")
+            .is_err()
+    );
 }

@@ -248,10 +248,17 @@ impl FetchClient {
         let (text, char_truncated) = truncate_to_chars(&decoded, max_chars);
         let truncated = size_truncated || char_truncated;
 
-        Ok(ToolOutput::trusted(format!(
+        let output = format!(
             "url: {final_url}\ntruncated: {truncated}\nextraction: {}\n\n{text}",
             extraction.label()
-        )))
+        );
+        if output.len() > runvil_plugin_sdk::sys::RV_MAX_RESULT {
+            return Err(ToolError::new(
+                ToolErrorKind::Other,
+                "web_fetch: rendered page exceeds the Plugin result limit",
+            ));
+        }
+        Ok(ToolOutput::trusted(output))
     }
 }
 
@@ -437,8 +444,7 @@ impl WebFetch {
                 )
             })?;
 
-        // A per-call `max_chars` is clamped to the configured ceiling; absent,
-        // the ceiling itself applies.
+        // Only a private Lua request can opt into the larger result budget.
         let max_chars = parse_max_chars(&args, self.client.config.max_chars())?;
 
         let raw = parse_raw(&args)?;
@@ -464,6 +470,15 @@ impl WebFetch {
 /// Returns an invalid-arguments [`ToolError`] if `max_chars` is present but is
 /// not a positive integer.
 fn parse_max_chars(args: &serde_json::Value, ceiling: usize) -> Result<usize, ToolError> {
+    if let Some(full) = args.get("full") {
+        if full != true || args.get("max_chars").is_some() {
+            return Err(ToolError::new(
+                ToolErrorKind::InvalidArguments,
+                "web_fetch: use full=true without max_chars",
+            ));
+        }
+        return Ok(runvil_plugin_sdk::sys::RV_MAX_RESULT);
+    }
     let Some(value) = args.get("max_chars") else {
         return Ok(ceiling);
     };

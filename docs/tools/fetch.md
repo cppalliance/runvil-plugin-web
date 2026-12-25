@@ -1,5 +1,10 @@
 # Fetch an article from Lua
 
+For articles over 40,000 characters, call `web.fetch_to_store(path, url)`
+to save the complete extraction privately. It uses a Lua-only `full=true`
+request without a character override. Model calls retain the normal ceiling.
+Wiki edit controls and navigation boxes are removed before rendering.
+
 Declare `uses: [web]` and pass the URL as `args.text`. A successful `pcall` can still contain an HTTP error. Check the three header lines and blank line before using the body.
 
 ```lua
@@ -34,6 +39,7 @@ Article text
 
 - `url` is the final URL with fragment, default port and tracking parameters removed. The request keeps the original query.
 - `truncated` signals a cut at `max_chars` (up to 40,000 characters) or at the 8 MiB limit for flat text.
+- `mediawiki` renders the explicit wiki article region, including lists and references. Inline footnote controls are omitted. Use web/download for the original markers.
 - `readability` gives the main HTML article as Markdown.
 - `raw-html` gives whole-page Markdown. Set `raw = true` to request this mode. It also serves as a fallback for empty or short extractions. Scripts and styles are skipped. Relative links and images use the page's base URL.
 - `plain` gives decoded text, including JSON and XML, using the declared charset or UTF-8.

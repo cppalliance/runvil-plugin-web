@@ -14,8 +14,8 @@
 //! `tools.offer("web/fetch")`. No tool sets a wire name, so the
 //! Host derives the name the model calls each by from its Lua id.
 //!
-//! The Pack has no prelude, so declaring it, as in `uses: [web]`, only
-//! makes it required. It takes no configuration. A Host says where a
+//! The Lua prelude exports web.fetch_to_store for private article reads.
+//! It takes no configuration. A Host says where a
 //! search goes in its resources, which every tool call is lent. The
 //! fetch tool needs nothing from a Host.
 //!

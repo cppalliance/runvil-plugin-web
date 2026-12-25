@@ -47,6 +47,8 @@ const SKIPPED_TAGS: [&str; 2] = ["script", "style"];
 pub(crate) enum Extraction {
     /// An HTML page's main article, isolated by [`readabilityrs`].
     Readability,
+    /// A MediaWiki article with an explicit content container.
+    MediaWiki,
     /// A whole HTML document rendered to markdown, with no article extraction.
     RawHtml,
     /// A non-HTML text body decoded and returned verbatim, with no extraction.
@@ -58,6 +60,7 @@ impl Extraction {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Extraction::Readability => "readability",
+            Extraction::MediaWiki => "mediawiki",
             Extraction::RawHtml => "raw-html",
             Extraction::Plain => "plain",
         }
@@ -181,6 +184,16 @@ pub(crate) fn extract_html(
     max_chars: usize,
 ) -> (String, Extraction) {
     let document = parse(html);
+    // Readability strips class names, so remove wiki controls before extraction.
+    let cleaned = document
+        .as_ref()
+        .filter(|_| {
+            html.contains("mw-editsection")
+                || html.contains("mw-parser-output")
+                || html.contains("cite_note-")
+        })
+        .and_then(clean_wiki);
+    let html = cleaned.as_deref().unwrap_or(html);
     let base = document
         .as_ref()
         .zip(base_url)
@@ -202,6 +215,16 @@ pub(crate) fn extract_html(
         preserve_complex_tables: false,
         ..MarkdownOptions::default()
     };
+
+    // An explicit article boundary preserves lists that Readability scores as navigation.
+    if let Some(root) = document.as_ref().and_then(wiki_article)
+        && let Some(content) = render_input(root, base.as_ref(), html.len())
+    {
+        let article = compact_tables(html_to_markdown(&content, &markdown_options));
+        if !article.trim().is_empty() {
+            return (article, Extraction::MediaWiki);
+        }
+    }
 
     // What `output_markdown` does inside `readabilityrs`, with the links
     // resolved between picking the image sources and rendering.
@@ -326,6 +349,67 @@ fn render_input(document: Handle, base: Option<&LinkBase>, budget: usize) -> Opt
         Some(base) => absolutize(document, base, budget),
         None => serialize_tree(document),
     }
+}
+
+/// Only match the article under the main MediaWiki content area.
+fn wiki_article(document: &Handle) -> Option<Handle> {
+    let main = descendants(document).find(|node| {
+        matches!(&node.data,
+        NodeData::Element {attrs,..} if attrs.borrow().iter().any(|a|
+        &*a.name.local == "id" && &*a.value == "mw-content-text"))
+    })?;
+    descendants(&main).find(|node| matches!(&node.data,
+        NodeData::Element {attrs,..} if attrs.borrow().iter().any(|a|
+        &*a.name.local == "class" && a.value.split_ascii_whitespace().any(|c| c=="mw-parser-output"))))
+}
+
+/// Drop navigation and edit controls while retaining the article and source links.
+fn clean_wiki(document: &Handle) -> Option<String> {
+    for node in descendants(document) {
+        node.children.borrow_mut().retain(|child| {
+            let NodeData::Element { name, attrs, .. } = &child.data else {
+                return true;
+            };
+            if matches!(
+                &*name.local,
+                "style" | "script" | "noscript" | "template" | "button" | "form" | "nav"
+            ) {
+                return false;
+            }
+            // Keep ordinary superscripts and maintenance warnings such as
+            // "citation needed". Discard only links to the editing UI or notes.
+            if matches!(&*name.local,"sup"|"span")
+                && child.children.borrow().iter().any(|n| {
+                    matches!(&n.data,
+                NodeData::Element {attrs,..} if attrs.borrow().iter().any(|a|
+                (&*a.name.local == "href" && (a.value.starts_with("#cite_note-") || a.value.contains("&action=edit"))) ||
+                (&*a.name.local == "title" && &*a.value == "Edit this at Wikidata")))
+                })
+            {
+                return false;
+            }
+            !attrs.borrow().iter().any(|attr| {
+                &*attr.name.local == "class"
+                    && attr.value.split_ascii_whitespace().any(|class| {
+                        matches!(
+                            class,
+                            "mw-editsection"
+                                | "mw-cite-backlink"
+                                | "mw-jump-link"
+                                | "navbox"
+                                | "sistersitebox"
+                                | "portal-bar"
+                                | "hatnote"
+                                | "shortdescription"
+                                | "ambox"
+                                | "side-box"
+                                | "mw-editsection-like"
+                        )
+                    })
+            })
+        });
+    }
+    serialize_tree(Rc::clone(document))
 }
 
 /// Parses `html` into the tree `htmd` renders from.
@@ -1052,6 +1136,53 @@ mod tests {
                 markdown.contains("The topic list") && markdown.contains("Status: up."),
                 "raw {raw}: {markdown}"
             );
+        }
+    }
+
+    #[test]
+    fn wiki_prose_has_no_citation_runs_and_keeps_leadership_lists() {
+        let html = r##"<nav>CHROME</nav><div id="mw-content-text"><div class="mw-parser-output">
+            <style>.mw-parser-output {color:red}</style><script>alert(123)</script>
+            <div class="ambox">TEMPLATE</div>
+            <sup><a href="/w/index.php?title=X&amp;action=edit">UPDATE</a></sup>
+            <span><a title="Edit this at Wikidata" href="/wiki/Q1">BUTTON</a></span>
+            <sup class="noprint">citation needed</sup>
+            <p>Sold<sup class="reference"><a href="#cite_note-A-1">[1]</a></sup><sup><a href="#cite_note-2">[2]</a></sup> for $4 billion.</p>
+            <h2>Leadership</h2><ul><li>Chair 2001–2023</li></ul><p>Area in m<sup>2</sup>.</p>
+            <ol><li><a href="https://example.org/">Source</a></li></ol></div></div>"##;
+        let (text, mode) = extract_html(html, None, false);
+        assert_eq!(mode, Extraction::MediaWiki);
+        assert!(
+            text.contains("Sold for $4 billion.") && text.contains("Chair 2001–2023"),
+            "{text}"
+        );
+        assert!(!text.contains("CHROME") && !text.contains("cite_note"));
+        assert!(text.contains("citation needed"));
+        for noise in [
+            "mw-parser-output",
+            "alert(123)",
+            "TEMPLATE",
+            "UPDATE",
+            "BUTTON",
+        ] {
+            assert!(!text.contains(noise), "{text}");
+        }
+        assert!(text.contains("https://example.org/"));
+        assert!(
+            text.lines()
+                .any(|line| line.contains("Area") && line.contains('2'))
+        );
+    }
+
+    #[test]
+    fn wiki_edit_controls_are_removed_but_source_links_survive() {
+        let html = r#"<article><h2>History<span class="x mw-editsection">EDITME</span></h2>
+            <p>Article text <a href="https://example.org/">Source</a></p>
+            <div class="navbox">NAVIGATION</div></article>"#;
+        for raw in [true, false] {
+            let (text, _) = extract_html(html, None, raw);
+            assert!(!text.contains("EDITME") && !text.contains("NAVIGATION"));
+            assert!(text.contains("History") && text.contains("https://example.org/"));
         }
     }
 }

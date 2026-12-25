@@ -31,7 +31,10 @@ const PACK_NAME: &str = "runvil/web";
 /// The Pack's name and description. Its name is `runvil/web`, so its Pack
 /// id is `web`, and a prompt reaches its tools as `web/fetch` and
 /// `web/search`.
-const INFO: PackInfo = PackInfo::new(PACK_NAME).description("Search the web and fetch pages");
+const INFO: PackInfo = PackInfo::new(PACK_NAME)
+    .description("Search the web and fetch pages")
+    .lua_prelude(include_str!("web.lua"))
+    .help(include_str!("../../../docs/plugin-web.md"));
 
 /// The fetch tool's name within the Pack, the last segment of its Lua id.
 const FETCH: &str = "fetch";
@@ -248,6 +251,12 @@ impl Pack for WebPack {
             // value.
             let result = match arguments(call.arguments()) {
                 Ok(args) => match call.tool() {
+                    FETCH if args.get("full").is_some() && call.caller() != Caller::Script => {
+                        Err(ToolError::new(
+                            ToolErrorKind::InvalidArguments,
+                            "web_fetch: full is available only to Lua",
+                        ))
+                    }
                     FETCH => self.fetch.call(args).await,
                     DOWNLOAD => self.fetch.download(&call, &args).await,
                     SEARCH => {

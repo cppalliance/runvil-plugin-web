@@ -1,23 +1,17 @@
-//! The search tool through the SDK's fake Host: Gateway and direct Brave
-//! searches configured by the Host's `runvil/web-search` resource entry,
-//! the resources under which a search fails and sends nothing, the
-//! authentication headers sent on each backend, key redaction across
-//! errors and `Debug` text, the abort of a dropped call's search, and the
-//! spacing and cooldown shared by Packs using the same Brave key.
+//! Direct Brave search through the SDK's fake Host: resource parsing,
+//! error mapping, key redaction, cancellation, unload and per-key pacing.
 //!
 //! Each mock server runs on a runtime the test owns, and the test's own
 //! thread has none. So a search that reached a server can only have been
 //! sent from the Plugin's runtime.
 
-use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, mpsc};
+use std::collections::BTreeSet;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use axum::extract::Query;
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::IntoResponse;
-use axum::routing::get;
-use axum::{Json, Router};
+use axum::Json;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use runvil_plugin_sdk::sys::RV_OK;
 use runvil_plugin_sdk::testing::{Call, Loaded, PackRun, ToolResult};
 use runvil_plugin_sdk::{Caller, Plugin, ToolError, ToolErrorKind, ToolOutput};
@@ -25,11 +19,7 @@ use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
 use super::{Event, PACK, Reply, WAIT, Web, loaded, schema, serve_on_a_port};
-use crate::mock_gateway::{MockServer, ROUTE, Seen, recording_gateway, resources};
-
-/// A key that the mock Gateway is reached with, and that no text a test
-/// can read may hold.
-const KEY: &str = "gateway-key-7f3a9c";
+use crate::mock_brave::{BraveRequest, MockServer, recording_brave, resources};
 
 /// A Brave subscription key containing URL-special characters so raw and
 /// percent-encoded forms differ; no error or `Debug` text may hold either.
@@ -37,66 +27,6 @@ const BRAVE_KEY: &str = "bsa-secret-key-99+/=";
 
 /// A second subscription for runs started after a key change.
 const ROTATED_KEY: &str = "bsa-rotated-key-17";
-
-/// What the tool answers for [`reply`]: the same results, as compact JSON.
-const ANSWER: &str = r#"{"query":"rust","results":[{"title":"Rust","url":"https://www.rust-lang.org/","description":"A language."}]}"#;
-
-/// The reply of the mock Gateway: one result.
-fn reply() -> Value {
-    json!({
-        "query": "rust",
-        "results": [{
-            "title": "Rust",
-            "url": "https://www.rust-lang.org/",
-            "description": "A language."
-        }]
-    })
-}
-
-/// A mock Gateway on a runtime the test owns. It answers every search
-/// with [`reply`] and records what it received.
-struct Gateway {
-    seen: Seen,
-    server: MockServer,
-    /// Runs the server. It is the last field, so the server's task is
-    /// aborted before the runtime is dropped.
-    _runtime: Runtime,
-}
-
-impl Gateway {
-    /// Starts the Gateway on a runtime of its own.
-    fn start() -> Gateway {
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()
-            .expect("the test's runtime starts");
-        let seen = Seen::default();
-        let server = runtime.block_on(MockServer::spawn(recording_gateway(
-            Arc::clone(&seen),
-            reply(),
-        )));
-        Gateway {
-            seen,
-            server,
-            _runtime: runtime,
-        }
-    }
-
-    /// The address of the Gateway's web search route.
-    fn url(&self) -> String {
-        self.server.url()
-    }
-
-    /// The `Authorization` header and the body of each search the Gateway
-    /// has received.
-    fn seen(&self) -> Vec<(Option<String>, String)> {
-        self.seen
-            .lock()
-            .expect("the capture lock is healthy")
-            .clone()
-    }
-}
 
 /// Runs one `search` call for `rust` on `pack` to its end, as the Harness
 /// does.
@@ -152,33 +82,8 @@ fn the_search_tools_schema_reaches_the_host_as_json_text() {
 }
 
 #[test]
-fn a_search_posts_its_arguments_to_the_gateway_the_resources_name_and_answers_its_results() {
-    let gateway = Gateway::start();
-    let loaded = loaded();
-    let pack = loaded
-        .new_pack(PACK)
-        .expect("the Pack instance is made")
-        .with_resources(resources(&gateway.url(), Some(KEY)));
-    // The test has no tokio runtime of its own, so the POST can only have
-    // gone out from the Plugin's runtime, and the call came to its end
-    // only because the task of its search woke it.
-    let arguments = json!({ "query": "rust", "count": 3, "include_domains": [] });
-    assert_eq!(
-        pack.call("search", &arguments.to_string()),
-        Ok(Ok(ToolOutput::trusted(ANSWER)))
-    );
-    assert_eq!(
-        gateway.seen(),
-        [(
-            Some(format!("Bearer {KEY}")),
-            r#"{"query":"rust","count":3}"#.to_owned()
-        )]
-    );
-}
-
-#[test]
 fn resources_without_the_entry_fail_a_search_as_transport_and_send_no_request() {
-    let gateway = Gateway::start();
+    let brave = BraveServer::start();
     let loaded = loaded();
     // A fake Host that is given no resources lends every call `{}`.
     let pack = loaded.new_pack(PACK).expect("the Pack instance is made");
@@ -191,138 +96,48 @@ fn resources_without_the_entry_fail_a_search_as_transport_and_send_no_request() 
     for resources in [
         "{}".to_owned(),
         // A resource of another name is not the entry, though it names
-        // the Gateway.
-        json!({ "acme/web-search": { "version": 1, "url": gateway.url(), "api_key": KEY } })
+        // the Brave endpoint.
+        json!({ "acme/web-search": { "version": 1, "provider": "brave", "base_url": brave.base_url(), "api_key": BRAVE_KEY } })
             .to_string(),
     ] {
         let pack = loaded
             .new_pack(PACK)
             .expect("the Pack instance is made")
-            .with_resources(resources.clone());
-        assert_eq!(search_as_script(&pack), Err(no_web_search()), "{resources}");
+            .with_resources(resources);
+        assert_eq!(search_as_script(&pack), Err(no_web_search()));
         assert_eq!(
             search(&pack),
-            Ok(ToolOutput::trusted(no_web_search().message())),
-            "{resources}"
+            Ok(ToolOutput::trusted(no_web_search().message()))
         );
     }
-    assert!(gateway.seen().is_empty(), "no request is sent");
+    brave.assert_empty();
 }
 
 #[test]
-fn an_entry_of_version_2_fails_a_search_as_other_and_sends_no_request() {
-    let gateway = Gateway::start();
+fn invalid_search_resources_fail_as_other_before_any_request() {
+    let brave = BraveServer::start();
     let loaded = loaded();
-    let version_2 =
-        json!({ "runvil/web-search": { "version": 2, "url": gateway.url(), "api_key": KEY } });
-    let pack = loaded
-        .new_pack(PACK)
-        .expect("the Pack instance is made")
-        .with_resources(version_2.to_string());
-    let message = "web_search: the host's runvil/web-search entry is not version 1";
-    assert_eq!(
-        search_as_script(&pack),
-        Err(ToolError::new(ToolErrorKind::Other, message))
-    );
-    assert_eq!(search(&pack), Ok(ToolOutput::trusted(message)));
-    assert!(gateway.seen().is_empty(), "no request is sent");
-}
-
-/// The Gateway admits a caller on its own machine that sends no
-/// credentials, and it answers 401 to any `Authorization` header that is
-/// not its key. So an entry with no key, or with an empty one, sends no
-/// header at all.
-#[test]
-fn a_search_has_the_bearer_of_the_entrys_key_and_no_authorization_header_without_one() {
-    let gateway = Gateway::start();
-    let loaded = loaded();
-    let url = gateway.url();
-    let cases = [
-        (json!({ "version": 1, "url": url }), None),
-        (json!({ "version": 1, "url": url, "api_key": null }), None),
-        (json!({ "version": 1, "url": url, "api_key": "" }), None),
-        (
-            json!({ "version": 1, "url": url, "api_key": KEY }),
-            Some(format!("Bearer {KEY}")),
-        ),
-    ];
-    for (entry, authorization) in cases {
+    let base = brave.base_url();
+    let message = "web_search: expected a valid version 1 runvil/web-search entry with provider brave and api_key";
+    for entry in [
+        json!({"version": 1, "url": base, "api_key": BRAVE_KEY}),
+        json!({"version": 1, "provider": "gateway", "url": base, "api_key": BRAVE_KEY}),
+        json!({"version": 2, "provider": "brave", "base_url": base, "api_key": BRAVE_KEY}),
+        json!({"version": 1, "base_url": base, "api_key": BRAVE_KEY}),
+        json!({"version": 1, "provider": "brave", "base_url": base}),
+        json!({"version": 1, "provider": "brave", "base_url": base, "api_key": ""}),
+    ] {
         let pack = loaded
             .new_pack(PACK)
             .expect("the Pack instance is made")
-            .with_resources(json!({ "runvil/web-search": entry }).to_string());
-        assert_eq!(search(&pack), Ok(ToolOutput::trusted(ANSWER)), "{entry}");
-        let seen = gateway.seen();
-        let (sent, _body) = seen.last().expect("the search reached the Gateway");
-        assert_eq!(*sent, authorization, "{entry}");
+            .with_resources(json!({"runvil/web-search": entry}).to_string());
+        assert_eq!(
+            search_as_script(&pack),
+            Err(ToolError::new(ToolErrorKind::Other, message))
+        );
+        assert_eq!(search(&pack), Ok(ToolOutput::trusted(message)));
     }
-}
-
-#[test]
-fn no_debug_text_and_no_failure_holds_the_gateways_key() {
-    let gateway = Gateway::start();
-    let loaded = loaded();
-    let pack = loaded
-        .new_pack(PACK)
-        .expect("the Pack instance is made")
-        .with_resources(resources(&gateway.url(), Some(KEY)));
-    let answered = search(&pack);
-    assert_eq!(
-        gateway.seen(),
-        [(
-            Some(format!("Bearer {KEY}")),
-            r#"{"query":"rust"}"#.to_owned()
-        )],
-        "the key went out, in the header of the request"
-    );
-
-    // An entry the tool does not read, with the key in it.
-    let version_2 =
-        json!({ "runvil/web-search": { "version": 2, "url": gateway.url(), "api_key": KEY } });
-    let other_version = loaded
-        .new_pack(PACK)
-        .expect("the Pack instance is made")
-        .with_resources(version_2.to_string());
-    let refused = search_as_script(&other_version);
-
-    // A Gateway that is gone: its port is closed, so the request fails.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port binds");
-    let port = listener
-        .local_addr()
-        .expect("the listener has an address")
-        .port();
-    drop(listener);
-    let gone = loaded
-        .new_pack(PACK)
-        .expect("the Pack instance is made")
-        .with_resources(resources(
-            &format!("http://127.0.0.1:{port}{ROUTE}"),
-            Some(KEY),
-        ));
-    let failed = search_as_script(&gone);
-    assert_eq!(
-        failed,
-        Err(ToolError::new(
-            ToolErrorKind::Transport,
-            "web_search: request failed"
-        ))
-    );
-
-    let in_flight = pack.start("search", &json!({ "query": "rust" }).to_string());
-    let web = Web::load().expect("the Plugin loads");
-    for shown in [
-        format!("{loaded:?}"),
-        format!("{pack:?}"),
-        format!("{other_version:?}"),
-        format!("{gone:?}"),
-        format!("{in_flight:?}"),
-        format!("{answered:?}"),
-        format!("{refused:?}"),
-        format!("{failed:?}"),
-        format!("{web:?}"),
-    ] {
-        assert!(!shown.contains(KEY), "the text holds the key: {shown}");
-    }
+    brave.assert_empty();
 }
 
 #[test]
@@ -333,12 +148,16 @@ fn a_call_that_is_dropped_aborts_its_search_and_the_plugin_unloads() {
         let pack = loaded
             .new_pack(PACK)
             .expect("the Pack instance is made")
-            .with_resources(resources(&format!("http://127.0.0.1:{port}{ROUTE}"), None));
+            .with_resources(resources(
+                &format!("http://127.0.0.1:{port}/res/v1"),
+                BRAVE_KEY,
+                100.0,
+            ));
         let mut call = pack.start("search", &json!({ "query": "rust" }).to_string());
         assert_eq!(
             call.step(),
             Ok(None),
-            "the call is parked while the Gateway holds its answer"
+            "the call is parked while the server holds its answer"
         );
         // The call gets no further step, so the request can only have
         // gone out from the Plugin's runtime while the call was parked.
@@ -379,41 +198,24 @@ fn a_model_call_maps_invalid_arguments_and_backend_errors_to_trusted_output() {
         Ok(Ok(ToolOutput::trusted(bad_args_message)))
     );
 
-    let (port_script, _events_script) =
-        serve_on_a_port(Reply::Page("500 Internal Server Error", "boom"));
-    let backend_script = loaded
-        .new_pack(PACK)
-        .expect("the Pack instance is made")
-        .with_resources(resources(
-            &format!("http://127.0.0.1:{port_script}{ROUTE}"),
-            None,
-        ));
-    let backend_message = "web_search: backend returned 500: boom";
+    let brave = BraveServer::start();
+    let pack = brave.pack(&loaded, BRAVE_KEY, 100.0);
+    let args = json!({ "query": "backend_error" }).to_string();
+    let message = "web_search: backend returned 400: boom";
     assert_eq!(
-        search_as_script(&backend_script),
-        Err(ToolError::new(ToolErrorKind::Backend, backend_message))
+        pack.start("search", &args)
+            .with_caller(Caller::Script)
+            .run(),
+        Ok(Err(ToolError::new(ToolErrorKind::Backend, message)))
     );
-
-    let (port_model, _events_model) =
-        serve_on_a_port(Reply::Page("500 Internal Server Error", "boom"));
-    let backend_model = loaded
-        .new_pack(PACK)
-        .expect("the Pack instance is made")
-        .with_resources(resources(
-            &format!("http://127.0.0.1:{port_model}{ROUTE}"),
-            None,
-        ));
     assert_eq!(
-        search(&backend_model),
-        Ok(ToolOutput::trusted(backend_message))
+        pack.call("search", &args),
+        Ok(Ok(ToolOutput::trusted(message)))
     );
-}
-
-/// What reached the mock, independently of when the Host resumed the call.
-struct BraveRequest {
-    headers: HeaderMap,
-    params: HashMap<String, String>,
-    arrived: Instant,
+    for _ in 0..2 {
+        assert_eq!(brave.next(BRAVE_KEY).params["q"], "backend_error");
+    }
+    brave.assert_empty();
 }
 
 /// Canned Brave Web Search response with markup, entities, fragments,
@@ -464,48 +266,25 @@ fn brave_reply() -> Value {
     })
 }
 
-/// Router serving a mock Brave `/res/v1/web/search` endpoint.
-fn brave_router(seen: mpsc::Sender<BraveRequest>) -> Router {
-    Router::new().route(
-        "/res/v1/web/search",
-        get(
-            move |headers: HeaderMap, Query(params): Query<HashMap<String, String>>| {
-                let seen = seen.clone();
-                async move {
-                    let query = params.get("q").map(String::as_str);
-                    let cooldown = query == Some("cooldown");
-                    let leak = query == Some("leak_error");
-                    let _ = seen.send(BraveRequest {
-                        headers,
-                        params,
-                        arrived: Instant::now(),
-                    });
-                    if cooldown {
-                        return (
-                            StatusCode::TOO_MANY_REQUESTS,
-                            [("retry-after", "35")],
-                            format!("Slow down, {BRAVE_KEY}"),
-                        )
-                            .into_response();
-                    }
-                    if leak {
-                        return (
-                            StatusCode::UNAUTHORIZED,
-                            Json(json!({
-                                "error": {
-                                    "message": format!(
-                                        "Invalid token {BRAVE_KEY} and encoded bsa-secret-key-99%2B%2F%3D"
-                                    )
-                                }
-                            })),
-                        )
-                            .into_response();
-                    }
-                    Json(brave_reply()).into_response()
-                }
-            },
-        ),
-    )
+/// Use non-retryable statuses for deterministic error mapping and redaction.
+fn brave_response(query: Option<&str>) -> Response {
+    match query {
+        Some("cooldown") => (
+            StatusCode::TOO_MANY_REQUESTS,
+            [("retry-after", "35")],
+            format!("Slow down, {BRAVE_KEY}"),
+        )
+            .into_response(),
+        Some("backend_error") => (StatusCode::BAD_REQUEST, "boom").into_response(),
+        Some("leak_error") => (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": {"message": format!(
+                "Invalid token {BRAVE_KEY} and encoded bsa-secret-key-99%2B%2F%3D"
+            )}})),
+        )
+            .into_response(),
+        _ => Json(brave_reply()).into_response(),
+    }
 }
 
 /// A mock Brave Web Search server running on its own tokio runtime.
@@ -525,7 +304,7 @@ impl BraveServer {
             .build()
             .expect("the test's runtime starts");
         let (send, seen) = mpsc::channel();
-        let server = runtime.block_on(MockServer::spawn(brave_router(send)));
+        let server = runtime.block_on(MockServer::spawn(recording_brave(send, brave_response)));
         BraveServer {
             seen,
             server,
@@ -535,7 +314,7 @@ impl BraveServer {
 
     /// The Brave API root (`http://ip:port/res/v1`) for `base_url`.
     fn base_url(&self) -> String {
-        format!("{}/res/v1", self.server.base_url())
+        self.server.base_url()
     }
 
     /// A separate run of the same loaded Plugin with its own Host resources.
@@ -543,7 +322,7 @@ impl BraveServer {
         plugin
             .new_pack(PACK)
             .expect("the Pack instance is made")
-            .with_resources(brave_resources(&self.base_url(), key, max_rps))
+            .with_resources(resources(&self.base_url(), key, max_rps))
     }
 
     /// Check the credential at the server without printing it on failure.
@@ -581,20 +360,6 @@ impl BraveServer {
             Err(mpsc::TryRecvError::Empty)
         ));
     }
-}
-
-/// Serialized Host resources configuring direct Brave Web Search.
-fn brave_resources(base_url: &str, api_key: &str, max_rps: f64) -> String {
-    json!({
-        "runvil/web-search": {
-            "version": 1,
-            "provider": "brave",
-            "api_key": api_key,
-            "base_url": base_url,
-            "max_rps": max_rps
-        }
-    })
-    .to_string()
 }
 
 /// Completes a started `Call` whose initial step already ran.
@@ -719,7 +484,7 @@ fn no_debug_text_and_no_failure_holds_the_brave_api_key() {
     let gone = loaded
         .new_pack(PACK)
         .expect("the Pack instance is made")
-        .with_resources(brave_resources(
+        .with_resources(resources(
             &format!("http://127.0.0.1:{port}/private-deployment/res/v1"),
             BRAVE_KEY,
             100.0,

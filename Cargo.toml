@@ -12,9 +12,8 @@ license = "BSL-1.0"
 runvil-plugin-sdk = { version = "0.12.0", git = "https://github.com/cppalliance/runvil-plugin-api", rev = "3b4e2085b86d1192bbffc06e5e51fefa8f5cc83a" }
 # The web search client, its `runvil/web-search` resource entry, its
 # request and result types, and `clean_web_url`, from
-# `cppalliance/runvil-core`, pinned to a commit. Turning default features
-# off leaves out local Gateway file discovery and its platform crates.
-runvil-client = { version = "0.3.0", git = "https://github.com/cppalliance/runvil-core", rev = "06d3c5a1f93404cceeb24583b3734d1573c1b520", default-features = false }
+# `cppalliance/runvil-core`, pinned to a commit.
+runvil-client = { version = "0.3.0", git = "https://github.com/cppalliance/runvil-core", rev = "b3e69341b98e46bb57aa8cbcd7097097cc816d03", default-features = false }
 # The fetch tool's HTTP client, over rustls with one crypto backend,
 # aws-lc-rs. reqwest 0.13 has no feature that picks `ring`, and CI checks
 # that `ring` stays out of the workspace's normal dependency graph. Root
@@ -26,8 +25,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "g
 # The Plugin owns the runtime its requests run on. `net` is the I/O driver
 # a socket needs, and `time` is the timer a timeout needs.
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
-# A call's arguments and the Host's resources arrive as JSON text, and a
-# search sends and answers JSON.
+# A call's arguments, the Host's resources and search results are JSON.
 serde_json = "1"
 # The fetch policy. `url` parses the URL a call names. `ipnet` holds the
 # ranges of addresses a fetch never reaches, and 2.10 is its first release

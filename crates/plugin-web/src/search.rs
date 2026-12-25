@@ -24,8 +24,7 @@ const MAX_STRING_LEN: usize = 128;
 /// The largest number of hostnames accepted in a domain include/exclude list.
 const MAX_DOMAINS: usize = 20;
 
-/// A tool that searches the web through [`WebSearchClient`], targeting
-/// either the Runvil Gateway or Brave Web Search as named by the Host's
+/// A tool that calls Brave through [`WebSearchClient`] using the Host's
 /// `runvil/web-search` resource entry.
 ///
 /// Clones of the loaded Plugin's [`WebSearchClient`] share connection
@@ -123,7 +122,7 @@ impl WebSearch {
     ///
     /// # Errors
     /// Returns a [`ToolError`] for invalid arguments, for resources whose
-    /// `runvil/web-search` entry is absent or is not version 1, for a
+    /// `runvil/web-search` entry is missing or invalid, for a
     /// search whose backend or transport fails, and for a search task that
     /// did not finish.
     pub(crate) async fn call(

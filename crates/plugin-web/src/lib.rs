@@ -95,14 +95,9 @@
 //! refuses an argument it does not know.
 //!
 //! The tool delegates to [`runvil_client::WebSearchClient`], which sends
-//! the validated search either to the Runvil Gateway (`POST` of the
-//! Gateway's web search request) or directly to Brave Web Search (`GET
-//! {base_url}/web/search`), according to the `runvil/web-search` entry
-//! of the Host's resources. On the Gateway path, an option the call
-//! leaves out and an empty domain list are omitted from the JSON body so
-//! the Gateway applies its defaults, and the Gateway checks stricter
-//! backend rules such as country and language codes. On the direct Brave
-//! path, the client validates two-letter ASCII country codes, two- or
+//! the validated search to Brave Web Search (`GET {base_url}/web/search`)
+//! using the Host's `runvil/web-search` resource entry.
+//! The client validates two-letter ASCII country codes, two- or
 //! three-letter ASCII language codes, and multi-label domain names
 //! before waiting to send, cleans HTML markup and character
 //! references, caps titles at 512 characters, descriptions at 2,048
@@ -122,25 +117,21 @@
 //! four:
 //!
 //! - Invalid arguments, when the arguments fail schema or bound checks,
-//!   or fail Brave's country, language, or domain checks on a direct
-//!   Brave entry. Schema and bound checks run before the resource entry
-//!   is read, so invalid arguments fail the same way under every Host.
+//!   or fail Brave's country, language, or domain checks. Schema and
+//!   bound checks run before the resource entry is read.
 //! - A transport failure, when the Host offers no web search, with
 //!   `web_search: the host offers no web search right now`, when the
 //!   request or response read fails, and when the 30-second exchange
 //!   timeout expires (`web_search: request timed out`). The timer starts
 //!   after the initial wait to send and includes retries.
-//! - A backend failure, when the Gateway or Brave answers a non-success
-//!   status, and when it answers a reply the client rejects: one over
-//!   the size cap (256 KiB from the Gateway, 8 MiB from Brave), one that
-//!   is not UTF-8, one that fails to parse as a search reply, or a
-//!   Gateway reply in which a result has a blank `url`. The failure for
+//! - A backend failure, when Brave returns a non-success status, a body
+//!   over 8 MiB, invalid UTF-8, or a malformed search reply. The failure for
 //!   an error status quotes the upstream error body, cut at 2000 bytes,
 //!   redacted of any `api_key`, and escaped of control characters, or
 //!   says that the body could not be read.
-//! - An other failure, when the Host's entry is not version 1 or does
-//!   not match a version-1 Gateway or Brave shape, with
-//!   `web_search: the host's runvil/web-search entry is not version 1`,
+//! - An other failure, when the Host's entry does not match the version 1
+//!   Brave resource, with
+//!   `web_search: expected a valid version 1 runvil/web-search entry with provider brave and api_key`,
 //!   when a Brave key cannot be encoded in an HTTP header, and when the
 //!   task of the search does not come to its end, with
 //!   `web_search: the search task did not finish`.
@@ -155,23 +146,7 @@
 //! object keyed by resource name, as it was when the call started. The
 //! search tool reads one entry of it, `runvil/web-search`, via
 //! [`runvil_client::WebSearchResource::from_resources_json`]. Version 1
-//! supports two backend shapes.
-//!
-//! A Gateway entry names the Gateway's web search route:
-//!
-//! ```text
-//! {"runvil/web-search":{"api_key":"...","url":"http://127.0.0.1:52814/v1/tools/web_search","version":1}}
-//! ```
-//!
-//! - `version` is 1, checked before any other field so a later version
-//!   fails as `not version 1`. `provider` is omitted or `"gateway"`.
-//! - `url` is the address of the Gateway's web search route.
-//! - `api_key` is optional. When present and non-empty, the request
-//!   sends `Authorization: Bearer <api_key>`. When absent or empty, the
-//!   request omits `Authorization` so a loopback Gateway admits the
-//!   caller.
-//!
-//! A direct Brave entry names Brave Web Search. Every Plugin receiving
+//! configures Brave Web Search directly. Every Plugin receiving
 //! these resources can read the key, so the Host must trust each one:
 //!
 //! ```text
@@ -182,14 +157,13 @@
 //! - `api_key` is required and sent in `X-Subscription-Token`.
 //! - `base_url` is optional and defaults to
 //!   `https://api.search.brave.com/res/v1`.
-//! - `max_rps` is optional on both entry shapes. Direct Brave defaults
-//!   to `1.0` request per second; Gateway entries default to unpaced.
+//! - `max_rps` is optional and defaults to `1.0` request per second.
 //!
 //! Each loaded [`Web`] owns one [`runvil_client::WebSearchClient`].
 //! Packs across Hosts and prompts share its connection pools and one
 //! limiter per Brave key. Every attempt, including a retry, respects the
 //! key's spacing and cooldown. A new URL or rate preserves a wait already
-//! in effect. A different key proceeds independently, as does the Gateway.
+//! in effect. A different key proceeds independently.
 //! Switching back to the first key honors its remaining wait.
 //!
 //! When a Host leaves the `runvil/web-search` entry out, the Pack and
@@ -201,9 +175,7 @@
 //! The search client honors the system's proxy settings, read when the
 //! Plugin loads (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`,
 //! and Windows and macOS system proxy settings), whereas the fetch
-//! client disables proxies. Gateway requests follow up to 10 redirects
-//! under reqwest's default policy, dropping `Authorization` off-origin;
-//! direct Brave requests follow up to 5 safe redirects and strip
+//! client disables proxies. Brave requests follow up to 5 safe redirects and strip
 //! `X-Subscription-Token` across any origin change.
 //!
 //! # Where a request runs
@@ -252,16 +224,15 @@
 //!   default credentials.
 //! - No output and no failure names the address a host name resolved to,
 //!   or the range that blocks it.
-//! - A search goes only to the Gateway or Brave backend described in the
-//!   `runvil/web-search` entry of the Host's resources, and under
-//!   resources without a valid version-1 entry a call sends nothing.
+//! - A search starts at the Brave endpoint configured by the Host's
+//!   `runvil/web-search` entry. The call validates the version 1 entry
+//!   before sending a request.
 //! - [`Web`] owns one [`runvil_client::WebSearchClient`], cloned into
 //!   every Pack instance, so concurrent searches share its HTTP
 //!   connection pools and one limiter per Brave key.
 //! - Keys are never printed. `runvil-client` keeps `api_key` in
-//!   `SecretString`, sends it only in the outbound authentication header
-//!   (`Authorization` for a Gateway, `X-Subscription-Token` for Brave,
-//!   stripped on cross-origin redirects), redacts it from upstream error
+//!   `SecretString`, sends it only in `X-Subscription-Token`, strips it
+//!   on cross-origin redirects, redacts it from upstream error
 //!   bodies, and omits keys and endpoint URLs from `Debug` text and
 //!   resource-parse failures.
 //! - Every output of both tools is trusted. On a model call, any
@@ -295,7 +266,7 @@ mod config;
 mod error;
 mod fetch;
 #[cfg(test)]
-mod mock_gateway;
+mod mock_brave;
 mod redirect;
 mod resolver;
 mod response;

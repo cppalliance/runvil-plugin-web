@@ -48,7 +48,7 @@ pub struct Web {
     /// run shares one connection pool.
     fetch: WebFetch,
     /// Built once so all runs share the client's connection pools and
-    /// one limiter per Brave key. Gateway requests use separate timing.
+    /// one limiter per Brave key.
     search: WebSearch,
     /// Runs every request, fetch and search alike: a call spawns its
     /// work here and awaits the task. Two worker threads, with I/O and

@@ -1,6 +1,6 @@
 # runvil-plugin-web
 
-The web Plugin for runvil, built as a dynamic library. It depends on `runvil-plugin-sdk` from `cppalliance/runvil-plugin-api` and `runvil-client` (`default-features = false`) from `cppalliance/runvil-core`, and on no Engine, Harness, or Host crate. The Gateway is a separate product in its own repository, `cppalliance/runvil-gateway`.
+The web Plugin for runvil, built as a dynamic library. It depends on `runvil-plugin-sdk` from `cppalliance/runvil-plugin-api` and `runvil-client` (`default-features = false`) from `cppalliance/runvil-core`, and on no Engine, Harness, or Host crate.
 
 ## Definitions
 
@@ -8,7 +8,7 @@ These terms have exactly one meaning each, everywhere in this repository, as in 
 
 - **Engine**: the crates that parse a prompt and step a run. They never see a Plugin.
 - **Harness**: the crates that step the Engine and perform its effects. The Harness's loader is the only code that calls this Plugin's entry point in production.
-- **Host**: an application that runs prompts through the Harness, such as Workshop. The Host chooses which Plugins load.
+- **Host**: an application that runs prompts through the Harness, such as Agent. The Host chooses which Plugins load.
 - **Pack**: code which installs an optional native prelude, an optional Lua prelude, and zero or more tools.
 - **Plugin**: an entry point which installs zero or more Packs. A library Plugin is a dynamic library that exports `runvil_plugin`.
 
@@ -29,11 +29,11 @@ Anything else gets a qualified lowercase name, such as Rust's built-in test harn
 - The Plugin crate depends on `runvil-plugin-sdk`, `runvil-client` (`default-features = false`), and outside libraries alone, and writes no `unsafe`. The SDK owns the C boundary. The only `unsafe` in the repository is in the example `crates/plugin-web/examples/load-dll.rs`, which opens the built library as a Host's loader does.
 - The fetch tool is the server-side request forgery (SSRF) boundary between a URL that a model chose and the network. The fetch policy checks every URL that a model or a redirect names, and every address such a URL resolves to. An address that is not public is refused unless the policy grants that exact host and address.
 - No fetch sends an ambient identity on any hop. The fetch client has no proxy, no cookie store, no automatic `Referer` header, and no default credentials.
-- The search tool delegates to `runvil_client::WebSearchClient`, configured per call by the Host's version 1 `runvil/web-search` resource. It targets the Runvil Gateway (`url` and optional `api_key`) or Brave Web Search directly (`provider: "brave"`, `api_key` and optional `base_url`). Both support `max_rps`. A missing or invalid entry fails before sending. Search honors system proxies; fetch disables them.
-- Every Plugin receiving a direct resource can read the Brave key. Hosts must trust those Plugins. Agent keeps the resource for the active run and picks up a key change or removal on the next run.
-- Each loaded `Web` owns one search client. Its clones share HTTP pools and one limiter per Brave key across Hosts, prompts and Packs. Core paces every attempt, including retries. Changing the URL or rate preserves the key's existing spacing and cooldown. A different key and the Gateway proceed independently. Switching back honors the old key's remaining wait.
+- The search tool delegates to `runvil_client::WebSearchClient` for direct Brave Web Search. On each call, the Host's version 1 `runvil/web-search` resource must supply `provider: "brave"` and `api_key`. The Host may set `base_url` and `max_rps`. A missing or invalid entry fails before sending. Search honors system proxies; fetch disables them.
+- Every Plugin receiving the search resource can read the Brave key. Hosts must trust those Plugins. Agent keeps the resource for the active run and picks up a key change or removal on the next run.
+- Each loaded `Web` owns one search client. Its clones share HTTP pools and one limiter per Brave key across Hosts, prompts and Packs. Core paces every attempt, including retries. Changing the URL or rate preserves the key's existing spacing and cooldown. A different key proceeds independently. Switching back honors the old key's remaining wait.
 - The initial wait precedes the 30-second exchange timeout, which includes retries. Cancelling a queued search consumes no send opportunity. A cooldown already reported by Brave still applies to other calls using that key.
-- No key is printed. `runvil-client` keeps the Gateway or Brave key inside `SecretString`, writes it only into the outbound authentication header (`Authorization` for a Gateway, `X-Subscription-Token` for Brave, stripped across cross-origin redirects), and redacts it from upstream error bodies. Neither tool output, error messages, nor `Debug` text ever includes a key, and resource-parse failures never quote the Host's resources.
+- `runvil-client` keeps the Brave key inside `SecretString`, sends it only in `X-Subscription-Token`, strips it on cross-origin redirects, and redacts it from upstream error bodies. Keep keys out of tool output, error messages and `Debug` text. Resource-parse failures must never quote the Host's resources.
 - A library Plugin links its own copy of tokio and cannot use the Host's runtime, so the Plugin instance owns one. Every request runs as a task on it, and the tool call that awaits the task aborts it when the call is dropped. The runtime's two worker threads drive the sockets and the timers of every request, so work that only computes for long, such as rendering a page to markdown, runs on a thread the runtime starts for blocking work. Dropping the instance drops the runtime, which joins its threads, so an unload leaves no thread behind.
 - A Plugin shares its process with the Host, so nothing here installs process-global state, such as a panic hook, a logger, or a default crypto provider (`clippy.toml` bans the functions that install them), and nothing starts a thread that outlives the Plugin's unload. What every run shares lives in the Plugin instance and never in a `static`, so an unload frees it.
 - Comments explain a non-obvious constraint, ordering requirement, or workaround. A platform or external-bug workaround cites its upstream issue URL.

@@ -1,5 +1,5 @@
-//! Gateway response handling: a refused connection or a stalled gateway is
-//! a transport failure, a success body with the wrong shape or invalid
+//! Brave response handling: a refused connection or a stalled server is
+//! a transport failure, a success body with invalid JSON or invalid
 //! UTF-8 is a backend failure, an oversized success body is rejected
 //! rather than truncated, a success body that fails or stalls mid-read is
 //! a transport failure, and an error body is bounded and sanitized, and
@@ -11,31 +11,31 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::Router;
-use axum::routing::post;
+use axum::routing::get;
 use runvil_client::WebSearchClient;
 use runvil_plugin_sdk::{ToolError, ToolErrorKind, ToolOutput};
 use serde_json::Value;
 
-use crate::mock_gateway::{KEY, MockServer, ROUTE, resources, search, tool_over};
+use crate::mock_brave::{KEY, MockServer, ROUTE, resources, search, tool_over};
 
 /// Largest error body retained in upstream diagnostic messages, in bytes.
 const MAX_ERROR_BODY: usize = 2000;
 
-/// Largest successful Gateway response body accepted, in bytes (256 KiB).
-const MAX_RESPONSE_BODY: usize = 256 * 1024;
+/// Largest successful Brave response body accepted, in bytes (8 MiB).
+const MAX_RESPONSE_BODY: usize = 8 * 1024 * 1024;
 
 /// The arguments of a search that names its `query` and nothing else.
 fn query(text: &str) -> Value {
     serde_json::json!({ "query": text })
 }
 
-/// A search of the Gateway at `url` under a deadline of 200 milliseconds.
+/// A search of Brave at `url` under a deadline of 200 milliseconds.
 async fn search_under_a_short_deadline(url: &str) -> Result<ToolOutput, ToolError> {
     let client = WebSearchClient::try_new()
         .expect("the search client builds")
         .with_timeout(Duration::from_millis(200));
     tool_over(client)
-        .call(query("hi"), &resources(url, Some(KEY)))
+        .call(query("hi"), &resources(url, KEY, 100.0))
         .await
 }
 
@@ -47,7 +47,7 @@ async fn a_refused_connection_is_a_transport_failure() {
     let addr = listener.local_addr().unwrap();
     drop(listener);
 
-    let failed = search(&format!("http://{addr}{ROUTE}"), query("hi")).await;
+    let failed = search(&format!("http://{addr}/res/v1"), query("hi")).await;
     assert_eq!(
         failed,
         Err(ToolError::new(
@@ -59,40 +59,42 @@ async fn a_refused_connection_is_a_transport_failure() {
 }
 
 #[tokio::test]
-async fn stalling_gateway_times_out_as_transport() {
+async fn stalling_server_times_out_as_transport() {
     async fn web_search() -> Json<Value> {
         std::future::pending().await
     }
-    let mock = MockServer::spawn(Router::new().route(ROUTE, post(web_search))).await;
+    let mock = MockServer::spawn(Router::new().route(ROUTE, get(web_search))).await;
 
-    // The gateway never answers, so only the deadline ends the search.
-    let failed = search_under_a_short_deadline(&mock.url()).await;
+    // The server never answers, so only the deadline ends the search.
+    let failed = search_under_a_short_deadline(&mock.base_url()).await;
     assert_eq!(
         failed,
         Err(ToolError::new(
             ToolErrorKind::Transport,
             "web_search: request timed out"
         )),
-        "a stalled gateway must surface as an error"
+        "a stalled server must surface as an error"
     );
 }
 
 #[tokio::test]
-async fn malformed_success_json_is_a_backend_failure() {
-    async fn web_search() -> Json<Value> {
-        // Missing the required `results` array: valid JSON, wrong shape.
-        Json(serde_json::json!({ "unexpected": true }))
-    }
-    let mock = MockServer::spawn(Router::new().route(ROUTE, post(web_search))).await;
+async fn a_reply_without_a_web_section_is_an_empty_search() {
+    let mock = MockServer::spawn(Router::new().route(ROUTE, get(|| async { "{}" }))).await;
+    let output = search(&mock.base_url(), query("hi"))
+        .await
+        .expect("empty search");
+    assert_eq!(output.text(), r#"{"query":"hi","results":[]}"#);
+}
 
-    let failed = search(&mock.url(), query("hi")).await;
+#[tokio::test]
+async fn malformed_success_json_is_a_backend_failure() {
+    let mock = MockServer::spawn(Router::new().route(ROUTE, get(|| async { "{" }))).await;
     assert_eq!(
-        failed,
+        search(&mock.base_url(), query("hi")).await,
         Err(ToolError::new(
             ToolErrorKind::Backend,
             "web_search: malformed search response"
-        )),
-        "a wrong-shaped success body must be rejected"
+        ))
     );
 }
 
@@ -101,9 +103,9 @@ async fn non_utf8_success_body_is_a_backend_failure() {
     async fn web_search() -> Vec<u8> {
         vec![b'{', 0xff, 0xfe, b'}']
     }
-    let mock = MockServer::spawn(Router::new().route(ROUTE, post(web_search))).await;
+    let mock = MockServer::spawn(Router::new().route(ROUTE, get(web_search))).await;
 
-    let failed = search(&mock.url(), query("hi")).await;
+    let failed = search(&mock.base_url(), query("hi")).await;
     assert_eq!(
         failed,
         Err(ToolError::new(
@@ -119,14 +121,14 @@ async fn oversized_success_body_is_rejected() {
     async fn web_search() -> String {
         "x".repeat(MAX_RESPONSE_BODY + 4096)
     }
-    let mock = MockServer::spawn(Router::new().route(ROUTE, post(web_search))).await;
+    let mock = MockServer::spawn(Router::new().route(ROUTE, get(web_search))).await;
 
-    let failed = search(&mock.url(), query("hi")).await;
+    let failed = search(&mock.base_url(), query("hi")).await;
     assert_eq!(
         failed,
         Err(ToolError::new(
             ToolErrorKind::Backend,
-            "web_search: response body exceeded 262144 bytes"
+            "web_search: response body exceeded 8388608 bytes"
         )),
         "an oversized success body must be rejected, not truncated, and the error must name the cap"
     );
@@ -137,9 +139,9 @@ async fn an_error_status_is_a_backend_failure_that_names_it_and_quotes_its_body(
     async fn web_search() -> (axum::http::StatusCode, &'static str) {
         (axum::http::StatusCode::BAD_GATEWAY, "upstream down")
     }
-    let mock = MockServer::spawn(Router::new().route(ROUTE, post(web_search))).await;
+    let mock = MockServer::spawn(Router::new().route(ROUTE, get(web_search))).await;
 
-    let failed = search(&mock.url(), query("hi")).await;
+    let failed = search(&mock.base_url(), query("hi")).await;
     assert_eq!(
         failed,
         Err(ToolError::new(
@@ -152,10 +154,10 @@ async fn an_error_status_is_a_backend_failure_that_names_it_and_quotes_its_body(
 
 #[tokio::test]
 async fn an_error_status_with_no_body_says_that_the_body_is_empty() {
-    // The Gateway answers a wrong path with a bare 404.
+    // The server answers a wrong path with a bare 404.
     let mock = MockServer::spawn(Router::new()).await;
 
-    let failed = search(&mock.url(), query("hi")).await;
+    let failed = search(&mock.base_url(), query("hi")).await;
     assert_eq!(
         failed,
         Err(ToolError::new(
@@ -173,9 +175,9 @@ async fn oversized_error_body_is_bounded_and_sanitized() {
         body.push_str(&"e".repeat(MAX_ERROR_BODY * 4));
         (axum::http::StatusCode::INTERNAL_SERVER_ERROR, body)
     }
-    let mock = MockServer::spawn(Router::new().route(ROUTE, post(web_search))).await;
+    let mock = MockServer::spawn(Router::new().route(ROUTE, get(web_search))).await;
 
-    let err = search(&mock.url(), query("hi"))
+    let err = search(&mock.base_url(), query("hi"))
         .await
         .expect_err("a 500 response must surface as an error");
     assert_eq!(err.kind(), ToolErrorKind::Backend);
@@ -234,7 +236,7 @@ async fn spawn_truncated_reply(
 async fn success_body_read_failure_is_a_transport_failure() {
     let (addr, handle) = spawn_truncated_reply("200 OK", Then::Closes).await;
 
-    let failed = search(&format!("http://{addr}{ROUTE}"), query("hi")).await;
+    let failed = search(&format!("http://{addr}/res/v1"), query("hi")).await;
     assert_eq!(
         failed,
         Err(ToolError::new(
@@ -252,7 +254,7 @@ async fn success_body_read_failure_is_a_transport_failure() {
 async fn a_success_body_that_stalls_past_the_deadline_is_a_transport_failure() {
     let (addr, handle) = spawn_truncated_reply("200 OK", Then::Stalls).await;
 
-    let failed = search_under_a_short_deadline(&format!("http://{addr}{ROUTE}")).await;
+    let failed = search_under_a_short_deadline(&format!("http://{addr}/res/v1")).await;
     assert_eq!(
         failed,
         Err(ToolError::new(
@@ -267,7 +269,7 @@ async fn a_success_body_that_stalls_past_the_deadline_is_a_transport_failure() {
 async fn error_body_read_failure_is_a_backend_failure_that_says_so() {
     let (addr, handle) = spawn_truncated_reply("500 Internal Server Error", Then::Closes).await;
 
-    let failed = search(&format!("http://{addr}{ROUTE}"), query("hi")).await;
+    let failed = search(&format!("http://{addr}/res/v1"), query("hi")).await;
     assert_eq!(
         failed,
         Err(ToolError::new(

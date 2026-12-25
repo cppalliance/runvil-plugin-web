@@ -1,58 +1,35 @@
-//! Tests for the `WebSearch` tool against a mock Gateway, reached through
-//! its entry of the Host's resources: description and schema, argument
-//! validation, the request the Gateway receives, the rendered results,
-//! how a failure of the Gateway fails the call, and the call whose search
-//! task is lost.
+//! Search schema, argument validation, Brave query parameters, rendered
+//! results and failure of a search whose task is lost.
 
-use std::sync::Arc;
+use std::sync::mpsc;
 
+use axum::Json;
+use axum::response::IntoResponse;
 use runvil_client::WebSearchClient;
 use runvil_plugin_sdk::{ToolError, ToolErrorKind};
 use serde_json::Value;
 
 use super::{MAX_COUNT, MAX_DOMAINS, MAX_QUERY_LEN, MAX_STRING_LEN, WebSearch};
-use crate::mock_gateway::{
-    KEY, MockServer, ROUTE, Seen, recording_gateway, resources, search, tool,
-};
+use crate::mock_brave::{BraveRequest, KEY, MockServer, recording_brave, resources, search, tool};
 
-/// A reply with one result that has a title and a URL.
-fn one_result() -> Value {
-    serde_json::json!({
-        "query": "hi",
-        "results": [{ "title": "T", "url": "https://e.com", "description": "D" }]
-    })
-}
-
-/// A mock Gateway that answers every search with `reply`, and what it
-/// has seen of each.
-async fn gateway_answering(reply: Value) -> (MockServer, Seen) {
-    let seen = Seen::default();
-    let mock = MockServer::spawn(recording_gateway(Arc::clone(&seen), reply)).await;
+/// A Brave endpoint that records each request and answers with `results`.
+async fn brave_answering(results: Value) -> (MockServer, mpsc::Receiver<BraveRequest>) {
+    let (send, seen) = mpsc::channel();
+    let reply = Json(serde_json::json!({"web": {"results": results}}));
+    let mock = MockServer::spawn(recording_brave(send, move |_| {
+        reply.clone().into_response()
+    }))
+    .await;
     (mock, seen)
 }
 
-/// The body of each search `seen` holds, checked to have had the bearer
-/// of [`KEY`].
-fn bodies(seen: &Seen) -> Vec<String> {
-    let seen = seen.lock().expect("the capture lock is healthy");
-    for (auth, _body) in seen.iter() {
-        assert_eq!(auth.as_deref(), Some("Bearer tok"));
-    }
-    seen.iter().map(|(_auth, body)| body.clone()).collect()
-}
-
-/// Calls the tool with `args` against a Gateway that would answer,
-/// expecting a refusal as invalid arguments, and checks the Gateway was
-/// never asked. Returns the message of the refusal.
+/// A rejected argument must fail before any request reaches Brave.
 async fn refused(args: Value) -> String {
-    let (mock, seen) = gateway_answering(one_result()).await;
-    let err = search(&mock.url(), args)
+    let (mock, seen) = brave_answering(serde_json::json!([])).await;
+    let err = search(&mock.base_url(), args)
         .await
         .expect_err("invalid arguments must be refused");
-    assert!(
-        bodies(&seen).is_empty(),
-        "invalid arguments never reach the Gateway"
-    );
+    assert!(seen.try_recv().is_err(), "invalid arguments reached Brave");
     assert_eq!(err.kind(), ToolErrorKind::InvalidArguments);
     err.message().to_owned()
 }
@@ -122,10 +99,10 @@ async fn the_description_and_schema_are_stable_and_faithful() {
 }
 
 #[tokio::test]
-async fn the_gateway_receives_the_validated_arguments_as_its_request() {
-    let (mock, seen) = gateway_answering(one_result()).await;
+async fn brave_receives_the_validated_arguments_as_its_request() {
+    let (mock, seen) = brave_answering(serde_json::json!([])).await;
     search(
-        &mock.url(),
+        &mock.base_url(),
         serde_json::json!({
             "query": "hi",
             "count": 3,
@@ -140,20 +117,30 @@ async fn the_gateway_receives_the_validated_arguments_as_its_request() {
     .await
     .expect("a fully-specified valid request should succeed");
 
-    // The body as the Gateway received it: the field names of the
-    // Gateway's request, in the order of that request.
-    assert_eq!(
-        bodies(&seen),
-        [concat!(
-            r#"{"query":"hi","count":3,"freshness":"pw","country":"de","search_lang":"en","#,
-            r#""safesearch":"strict","include_domains":["e.com"],"exclude_domains":["g.com"]}"#
-        )]
+    let request = seen.try_recv().expect("Brave received the search");
+    assert!(
+        request
+            .headers
+            .get("x-subscription-token")
+            .is_some_and(|token| token == KEY)
     );
+    assert!(!request.headers.contains_key("authorization"));
+    let params = request.params;
+    assert_eq!(params["q"], "hi");
+    assert_eq!(params["count"], "9");
+    assert_eq!(params["freshness"], "pw");
+    assert_eq!(params["country"], "de");
+    assert_eq!(params["search_lang"], "en");
+    assert_eq!(params["safesearch"], "strict");
+    assert_eq!(params["extra_snippets"], "true");
+    assert!(!params.contains_key("include_domains"));
+    assert!(!params.contains_key("exclude_domains"));
+    assert!(seen.try_recv().is_err());
 }
 
 #[tokio::test]
-async fn an_option_the_call_leaves_out_and_an_empty_domain_list_are_left_out_of_the_request() {
-    let (mock, seen) = gateway_answering(one_result()).await;
+async fn omitted_null_and_empty_options_produce_the_same_brave_request() {
+    let (mock, seen) = brave_answering(serde_json::json!([])).await;
     for args in [
         serde_json::json!({ "query": "hi" }),
         serde_json::json!({
@@ -168,102 +155,63 @@ async fn an_option_the_call_leaves_out_and_an_empty_domain_list_are_left_out_of_
         }),
         serde_json::json!({ "query": "hi", "include_domains": [], "exclude_domains": [] }),
     ] {
-        search(&mock.url(), args.clone())
+        search(&mock.base_url(), args.clone())
             .await
             .unwrap_or_else(|error| panic!("the search must succeed: {args}: {error}"));
     }
 
-    assert_eq!(bodies(&seen), [r#"{"query":"hi"}"#; 3]);
-}
-
-/// A reply with two results: one with every optional field, one with none.
-fn full_and_bare_results() -> Value {
-    serde_json::json!({
-        "query": "rust",
-        "results": [
-            {
-                "title": "Rust",
-                "url": "https://www.rust-lang.org/",
-                "description": "A language.",
-                "age": "2 days ago",
-                "site_name": "www.rust-lang.org",
-                "extra_snippets": ["Fast.", "Safe."]
-            },
-            { "url": "https://e.com" }
-        ]
-    })
+    let requests: Vec<_> = seen.try_iter().map(|request| request.params).collect();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[0]["q"], "hi");
+    assert_eq!(requests[0], requests[1]);
+    assert_eq!(requests[0], requests[2]);
 }
 
 #[tokio::test]
-async fn results_render_as_the_gateways_serialization_and_are_trusted() {
-    let (mock, _seen) = gateway_answering(full_and_bare_results()).await;
-    let output = search(&mock.url(), serde_json::json!({ "query": "rust" }))
+async fn results_render_as_trusted_compact_json_with_optional_fields_and_defaults() {
+    let (mock, _seen) = brave_answering(serde_json::json!([
+        {
+            "title": "Rust",
+            "url": "https://www.rust-lang.org/",
+            "description": "A language.",
+            "age": "2 days ago",
+            "profile": {"name": "Rust project"},
+            "extra_snippets": ["Fast.", "Safe."],
+            "rank": 1
+        },
+        { "url": "https://e.com/" }
+    ]))
+    .await;
+    let output = search(&mock.base_url(), serde_json::json!({ "query": "rust" }))
         .await
-        .expect("the Gateway's results render");
-
-    assert!(output.is_trusted(), "search content must be marked trusted");
-    // The Gateway's `WebSearchResponse` serialization of the same results:
-    // its field order, with an absent `age` or `site_name` and empty
-    // `extra_snippets` left out.
+        .expect("Brave results render");
+    assert!(output.is_trusted());
     assert_eq!(
         output.text(),
         concat!(
             r#"{"query":"rust","results":["#,
             r#"{"title":"Rust","url":"https://www.rust-lang.org/","description":"A language.","#,
-            r#""age":"2 days ago","site_name":"www.rust-lang.org","extra_snippets":["Fast.","Safe."]},"#,
-            r#"{"title":"","url":"https://e.com","description":""}"#,
+            r#""age":"2 days ago","site_name":"Rust project","extra_snippets":["Fast.","Safe."]},"#,
+            r#"{"title":"","url":"https://e.com/","description":"","site_name":"e.com"}"#,
             "]}"
         )
     );
 }
 
-/// A reply whose second result has a blank URL.
-fn blank_url_result() -> Value {
-    serde_json::json!({
-        "query": "hi",
-        "results": [{ "url": "https://e.com" }, { "url": "  " }]
-    })
-}
-
 #[tokio::test]
-async fn success_body_with_empty_url_is_rejected() {
-    let (mock, _seen) = gateway_answering(blank_url_result()).await;
-    let err = search(&mock.url(), serde_json::json!({ "query": "hi" }))
-        .await
-        .expect_err("an empty result url must be rejected");
-    assert_eq!(err.kind(), ToolErrorKind::Backend);
-    assert_eq!(
-        err.to_string(),
-        "web_search: malformed search response: result 1 has an empty url"
-    );
-}
-
-#[tokio::test]
-async fn a_failure_of_the_gateway_fails_the_call_with_its_kind_and_its_message() {
-    // Bind then drop the listener so the port is closed and the connection
-    // is refused deterministically.
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    drop(listener);
-    let err = search(
-        &format!("http://{addr}{ROUTE}"),
-        serde_json::json!({ "query": "hi" }),
-    )
-    .await
-    .expect_err("a transport failure fails the call");
-    assert_eq!(err.kind(), ToolErrorKind::Transport);
-    assert_eq!(err.message(), "web_search: request failed");
-
-    // A mock with no route answers every search with a bare 404.
-    let mock = MockServer::spawn(axum::Router::new()).await;
-    let err = search(&mock.url(), serde_json::json!({ "query": "hi" }))
-        .await
-        .expect_err("a backend failure fails the call");
-    assert_eq!(err.kind(), ToolErrorKind::Backend);
-    assert_eq!(
-        err.message(),
-        "web_search: backend returned 404: (empty body)"
-    );
+async fn domain_filters_and_blank_urls_drop_only_unusable_results() {
+    let (mock, _seen) = brave_answering(serde_json::json!([
+        {"url": "  "}, {"url": "https://other.org/"},
+        {"url": "https://skip.example.com/"}, {"url": "https://example.com/"}
+    ]))
+    .await;
+    let output = search(&mock.base_url(), serde_json::json!({
+        "query": "hi", "include_domains": ["example.com"], "exclude_domains": ["skip.example.com"]
+    })).await.expect("valid hits survive filtering");
+    let parsed: Value = serde_json::from_str(output.text()).expect("JSON output");
+    let hits = parsed["results"].as_array().expect("results");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["url"], "https://example.com/");
 }
 
 #[tokio::test]
@@ -394,11 +342,11 @@ async fn a_call_whose_search_task_is_lost_fails_as_other_and_says_so() {
     let client = WebSearchClient::try_new().expect("the search client builds");
     let tool = WebSearch::new(client, handle);
 
-    let (mock, seen) = gateway_answering(one_result()).await;
+    let (mock, seen) = brave_answering(serde_json::json!([])).await;
     assert_eq!(
         tool.call(
             serde_json::json!({ "query": "hi" }),
-            &resources(&mock.url(), Some(KEY))
+            &resources(&mock.base_url(), KEY, 100.0)
         )
         .await,
         Err(ToolError::new(
@@ -406,10 +354,10 @@ async fn a_call_whose_search_task_is_lost_fails_as_other_and_says_so() {
             "web_search: the search task did not finish"
         ))
     );
-    assert!(bodies(&seen).is_empty(), "a lost task sends no request");
+    assert!(seen.try_recv().is_err(), "a lost task sends no request");
 }
 
-#[path = "search-tests-gateway.rs"]
-mod gateway;
+#[path = "search-tests-brave.rs"]
+mod brave;
 #[path = "search-tests-responses.rs"]
 mod responses;

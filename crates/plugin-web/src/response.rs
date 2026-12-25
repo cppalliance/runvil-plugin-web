@@ -8,6 +8,7 @@
 //! is rendered to markdown with readability plus a whole-page fallback, with
 //! every relative link in it resolved against the URL it was served from.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use html5ever::serialize::{SerializeOpts, serialize};
@@ -179,15 +180,14 @@ pub(crate) fn extract_html(
     raw: bool,
     max_chars: usize,
 ) -> (String, Extraction) {
-    let document = base_url.and_then(|_| parse(html));
+    let document = parse(html);
     let base = document
         .as_ref()
         .zip(base_url)
         .and_then(|(document, page_url)| LinkBase::of(document, page_url));
     let render_whole_page = |document: Option<Handle>| {
         let html = document
-            .zip(base.as_ref())
-            .and_then(|(document, base)| absolutize(document, base, html.len()))
+            .and_then(|document| render_input(document, base.as_ref(), html.len()))
             .unwrap_or_else(|| html.to_owned());
         whole_page(&html)
     };
@@ -199,6 +199,7 @@ pub(crate) fn extract_html(
     let options = ReadabilityOptions::default();
     let markdown_options = MarkdownOptions {
         sanitize_urls: options.sanitize_content,
+        preserve_complex_tables: false,
         ..MarkdownOptions::default()
     };
 
@@ -209,11 +210,11 @@ pub(crate) fn extract_html(
         .and_then(Readability::parse)
         .and_then(|article| {
             let content = standardize_all(&article.content?, article.title.as_deref());
-            let content = base
-                .as_ref()
-                .and_then(|base| absolutize(parse(&content)?, base, content.len()))
-                .unwrap_or(content);
-            Some(html_to_markdown(&content, &markdown_options))
+            let content = render_input(parse(&content)?, base.as_ref(), content.len())?;
+            Some(compact_tables(html_to_markdown(
+                &content,
+                &markdown_options,
+            )))
         })
         .unwrap_or_default();
 
@@ -235,6 +236,49 @@ pub(crate) fn extract_html(
     (page_markdown, Extraction::RawHtml)
 }
 
+/// Remove the article renderer’s alignment padding before measuring and
+/// truncating the result. A long link can otherwise cost hundreds of extra
+/// spaces per row. Only unescaped cell boundaries outside code fences count.
+fn compact_tables(text: String) -> String {
+    if !text.contains("    |") {
+        return text;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut fence = 0;
+    for line in text.split_inclusive('\n') {
+        let ticks = line.trim_start().bytes().take_while(|&b| b == b'`').count();
+        if ticks >= 3 && fence == 0 {
+            fence = ticks;
+        } else if fence > 0 && ticks >= fence {
+            fence = 0;
+        }
+        let row = line.trim_end_matches('\n');
+        if fence > 0 || !row.starts_with('|') || !row.ends_with('|') {
+            out.push_str(line);
+            continue;
+        }
+        let mut start = 0;
+        for (i, _) in row.match_indices('|') {
+            let cell = &row[start..i];
+            if cell.ends_with('\\') {
+                continue;
+            }
+            if cell.len() >= 3 && cell.bytes().all(|b| b == b'-') {
+                out.push_str("---");
+            } else if cell.ends_with("  ") {
+                out.push_str(cell.trim_end_matches(' '));
+                out.push(' ');
+            } else {
+                out.push_str(cell);
+            }
+            out.push('|');
+            start = i + 1;
+        }
+        out.push_str(&line[start..]);
+    }
+    out
+}
+
 /// Renders a whole HTML document to markdown, leaving out [`SKIPPED_TAGS`].
 fn whole_page(html: &str) -> String {
     htmd::HtmlToMarkdown::builder()
@@ -242,6 +286,46 @@ fn whole_page(html: &str) -> String {
         .build()
         .convert(html)
         .unwrap_or_default()
+}
+
+/// Markdown converters can pass disclosure widgets through verbatim and
+/// drop row labels in mixed header/data rows. Represent those as ordinary
+/// blocks and cells before either converter sees the tree. Leave column
+/// headers in all-header rows alone.
+fn render_input(document: Handle, base: Option<&LinkBase>, budget: usize) -> Option<String> {
+    let mut stack = vec![Rc::clone(&document)];
+    while let Some(node) = stack.pop() {
+        let mut children = node.children.borrow_mut();
+        let mixed = matches!(&node.data, NodeData::Element { name, .. } if &*name.local == "tr")
+            && children.iter().any(|child| matches!(&child.data, NodeData::Element { name, .. } if &*name.local == "td"));
+        for child in children.iter_mut() {
+            if let NodeData::Element { name, .. } = &child.data {
+                let replacement = match &*name.local {
+                    "details" => Some("div"),
+                    "summary" => Some("p"),
+                    "th" if mixed => Some("td"),
+                    _ => None,
+                };
+                if let Some(tag) = replacement {
+                    let mut new_name = name.clone();
+                    new_name.local = tag.into();
+                    let new = markup5ever_rcdom::Node::new(NodeData::Element {
+                        name: new_name,
+                        attrs: RefCell::default(),
+                        template_contents: RefCell::default(),
+                        mathml_annotation_xml_integration_point: false,
+                    });
+                    new.children.swap(&child.children);
+                    *child = new;
+                }
+            }
+            stack.push(Rc::clone(child));
+        }
+    }
+    match base {
+        Some(base) => absolutize(document, base, budget),
+        None => serialize_tree(document),
+    }
 }
 
 /// Parses `html` into the tree `htmd` renders from.
@@ -343,6 +427,11 @@ fn absolutize(document: Handle, base: &LinkBase, mut budget: usize) -> Option<St
             }
         }
     }
+    serialize_tree(document)
+}
+
+/// Serializes a prepared document without a second link resolution pass.
+fn serialize_tree(document: Handle) -> Option<String> {
     let mut out = Vec::new();
     serialize(
         &mut out,
@@ -794,6 +883,50 @@ mod tests {
             markdown.contains("Jane Doe") && markdown.contains("Turku, Finland"),
             "mode {mode:?}, got: {markdown}"
         );
+    }
+
+    #[test]
+    fn compact_tables_keeps_escaped_pipes_and_fenced_examples() {
+        let code = "```text\n| a        |\n```\n";
+        let table = "| A        | B      |\n|----------|--------|\n| x\\|y      | z      |";
+        assert_eq!(
+            super::compact_tables(format!("{code}{table}")),
+            format!("{code}| A | B |\n|---|---|\n| x\\|y | z |")
+        );
+    }
+
+    #[test]
+    fn complex_infobox_and_disclosure_keep_text_and_links_without_html() {
+        let intro = "The board published a report on ownership and operations. ".repeat(24);
+        let html = format!(
+            r#"<article><h1>Record</h1><p>{intro}</p>
+            <table class="infobox"><tr><th colspan="2">Profile</th></tr>
+            <tr><th scope="row">Owner</th><td><a href="/owner">Ferry Group</a></td></tr>
+            <tr><th>Founded</th><td>1981</td></tr></table>
+            <details open><summary>History</summary><p>Early routes</p></details>
+            <p>{intro}</p></article>"#
+        );
+        for raw in [false, true] {
+            let (text, mode) = extract_html(&html, Some(&url("https://example.org/")), raw);
+            assert_eq!(
+                mode,
+                if raw {
+                    Extraction::RawHtml
+                } else {
+                    Extraction::Readability
+                }
+            );
+            for needle in [
+                "Owner",
+                "[Ferry Group](https://example.org/owner)",
+                "Founded",
+                "1981",
+                "Early routes",
+            ] {
+                assert!(text.contains(needle), "missing {needle} in {text}");
+            }
+            assert!(!text.contains('<'), "{text}");
+        }
     }
 
     #[test]

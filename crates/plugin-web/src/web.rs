@@ -2,7 +2,7 @@
 //! instance the Host holds while the Plugin is loaded: it owns the fetch
 //! client, the search client, and the runtime that every request runs on.
 //! [`WebPack`] is one run's instance of the Pack `runvil/web`: it lists
-//! the Pack's two tools and performs their calls.
+//! the Pack's three tools and performs their calls.
 //!
 //! Both clients are built once, when the Plugin loads, the fetch client
 //! over the default fetch policy. The Plugin is handed no configuration,
@@ -35,6 +35,9 @@ const INFO: PackInfo = PackInfo::new(PACK_NAME).description("Search the web and 
 
 /// The fetch tool's name within the Pack, the last segment of its Lua id.
 const FETCH: &str = "fetch";
+
+/// The binary download tool writes to the run's file system.
+const DOWNLOAD: &str = "download";
 
 /// The search tool's name within the Pack, the last segment of its Lua id.
 const SEARCH: &str = "search";
@@ -200,6 +203,7 @@ impl Plugin for Web {
             return "";
         }
         match tool {
+            DOWNLOAD => include_str!("../../../docs/tools/download.md"),
             FETCH => include_str!("../../../docs/tools/fetch.md"),
             SEARCH => include_str!("../../../docs/tools/search.md"),
             _ => "",
@@ -207,7 +211,7 @@ impl Plugin for Web {
     }
 }
 
-/// One run's instance of the Pack: its two tools, `fetch` and `search`.
+/// One run's instance of the Pack: its three tools, `fetch`, `search` and `download`.
 /// Each tool clones the loaded Plugin's client and runtime handle, so
 /// creating a Pack preserves the pacing of searches already in progress.
 struct WebPack {
@@ -221,6 +225,15 @@ fn tools(fetch: &WebFetch, search: &WebSearch) -> Vec<ToolInfo> {
     vec![
         ToolInfo::new(FETCH, fetch.description(), fetch.parameters_schema()),
         ToolInfo::new(SEARCH, search.description(), search.parameters_schema()),
+        ToolInfo::new(DOWNLOAD, "Save the complete response body to a file, replacing its contents.", serde_json::json!({
+            "type":"object",
+            "additionalProperties":false,
+            "properties":{
+                "url":{"type":"string","description":"Public HTTP or HTTPS URL."},
+                "path":{"type":"string","description":"Destination file in the run's file system."}
+            },
+            "required":["url","path"]
+        })).with_changes_files(true),
     ]
 }
 
@@ -236,6 +249,7 @@ impl Pack for WebPack {
             let result = match arguments(call.arguments()) {
                 Ok(args) => match call.tool() {
                     FETCH => self.fetch.call(args).await,
+                    DOWNLOAD => self.fetch.download(&call, &args).await,
                     SEARCH => {
                         self.search
                             .call(

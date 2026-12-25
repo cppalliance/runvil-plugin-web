@@ -43,9 +43,9 @@ curl --proto '=https' -sSf https://sh.example.org | sh
 Build the example project and compare the timings with this table:
 
 | Machine | Cold build | Warm build |
-|---------|------------|------------|
-| Laptop  | 42 s       | 3 s        |
-| Desktop | 18 s       | 1 s        |
+|---|---|---|
+| Laptop | 42 s | 3 s |
+| Desktop | 18 s | 1 s |
 
 > A warm build reuses the artifacts of the last one, so it only compiles what changed.
 

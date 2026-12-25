@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use reqwest::header::CONTENT_TYPE;
 use runvil_client::clean_web_url;
-use runvil_plugin_sdk::{ToolError, ToolErrorKind, ToolOutput};
+use runvil_plugin_sdk::{ToolCall, ToolError, ToolErrorKind, ToolOutput};
 use tokio::runtime::Handle;
 use url::Url;
 
@@ -120,14 +120,11 @@ impl FetchClient {
         }
     }
 
-    /// Sends the GET for an admitted `url` and renders its response: the
-    /// request, the body read, and the extraction a call spawns as one task.
-    /// The task hands the rendering of an HTML page to a blocking thread and
-    /// awaits it there.
-    async fn fetch(self, url: Url, max_chars: usize, raw: bool) -> CallResult {
+    /// Applies the same transport, redirect and HTTP error policy to both tools.
+    async fn request(&self, url: Url) -> Result<(reqwest::Response, Url), CallResult> {
         let response = match self.http.get(url.clone()).send().await {
             Ok(resp) => resp,
-            Err(err) => return map_send_error_to_outcome(&err, url.as_str()),
+            Err(err) => return Err(map_send_error_to_outcome(&err, url.as_str())),
         };
 
         // Clean after the exchange so the outbound GET sends the caller's full
@@ -142,8 +139,34 @@ impl FetchClient {
                 url: SafeUrl::new(final_url.as_str()),
                 status: status.as_u16(),
             };
-            return Ok(ToolOutput::trusted(err.model_facing()));
+            return Err(soft_or_hard(&err));
         }
+
+        Ok((response, final_url))
+    }
+
+    /// Reads the complete response before asking the Host for a single write.
+    async fn download(self, url: Url) -> Result<Vec<u8>, CallResult> {
+        let (response, final_url) = self.request(url).await?;
+        if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+            return Err(Ok(ToolOutput::trusted(
+                "Download refused a partial response.",
+            )));
+        }
+        read_body_capped(response, final_url.as_str(), self.config.max_bytes())
+            .await
+            .map_err(|err| soft_or_hard(&err))
+    }
+
+    /// Sends the GET for an admitted `url` and renders its response: the
+    /// request, the body read, and the extraction a call spawns as one task.
+    /// The task hands the rendering of an HTML page to a blocking thread and
+    /// awaits it there.
+    async fn fetch(self, url: Url, max_chars: usize, raw: bool) -> CallResult {
+        let (response, final_url) = match self.request(url).await {
+            Ok(pair) => pair,
+            Err(result) => return result,
+        };
 
         let content_type = response
             .headers()
@@ -350,6 +373,49 @@ impl WebFetch {
             },
             "required": ["url"]
         })
+    }
+
+    /// Saves the response body through the Host's file policy.
+    ///
+    /// # Errors
+    /// Reports invalid arguments, policy refusals, task failure and write errors.
+    pub(crate) async fn download(
+        &self,
+        call: &ToolCall<'_>,
+        args: &serde_json::Value,
+    ) -> CallResult {
+        let field = |key: &str| {
+            args.get(key)
+                .and_then(serde_json::Value::as_str)
+                .filter(|v| !v.trim().is_empty())
+                .ok_or_else(|| {
+                    ToolError::new(
+                        ToolErrorKind::InvalidArguments,
+                        format!("web_download: expected a nonempty {key}"),
+                    )
+                })
+        };
+        let path = field("path")?;
+        let url = match check_url(field("url")?, &self.client.config) {
+            Ok(url) => url,
+            Err(err) => return soft_or_hard(&err),
+        };
+        let request = self.client.clone().download(url);
+        let bytes = match task::run(&self.runtime, request)
+            .await
+            .ok_or_else(did_not_finish)?
+        {
+            Ok(bytes) => bytes,
+            Err(result) => return result,
+        };
+        let size = bytes.len();
+        call.write(path, bytes).await.map_err(|err| {
+            ToolError::new(
+                ToolErrorKind::Other,
+                format!("web_download: write failed: {err}"),
+            )
+        })?;
+        Ok(ToolOutput::trusted(format!("Saved {size} bytes.")))
     }
 
     /// Fetches the URL `args` names on the Plugin's runtime and renders its

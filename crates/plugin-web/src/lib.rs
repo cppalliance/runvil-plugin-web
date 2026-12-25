@@ -1,17 +1,17 @@
 //! `plugin-web` - the web Plugin. It inserts one Pack, `runvil/web`,
-//! which gives a run two tools: one that searches the web, and one that
-//! fetches a page from it.
+//! which lets a run search the web, read pages and download files.
 //!
-//! The Pack's id is `web`, and it has two tools:
+//! The Pack's id is `web`, and it has three tools:
 //!
 //! | Lua id | Name the model calls | What a call does |
 //! |---|---|---|
 //! | `web/fetch` | `web_fetch` | Fetches one page and answers its main content as markdown. |
+//! | `web/download` | `web_download` | Saves response bytes through the Host. |
 //! | `web/search` | `web_search` | Runs one web search and answers a list of results. |
 //!
 //! A script calls a tool by its Lua id, `tools.call("web/fetch", { url
 //! = "https://example.com/" })`, and offers it to the model with
-//! `tools.offer("web/fetch")`. Neither tool sets a wire name, so the
+//! `tools.offer("web/fetch")`. No tool sets a wire name, so the
 //! Host derives the name the model calls each by from its Lua id.
 //!
 //! The Pack has no prelude, so declaring it, as in `uses: [web]`, only

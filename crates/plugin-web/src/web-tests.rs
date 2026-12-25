@@ -1,5 +1,5 @@
 //! Tests for the Plugin and its Pack: the Plugin loads and names itself,
-//! the causes a refused load names, the Pack it inserts, the two tools an
+//! the causes a refused load names, the Pack it inserts, the three tools an
 //! instance lists and the fetch tool's schema, the calls the fetch tool
 //! refuses before any request is sent, a fetch from a server on this
 //! machine, the abort of a dropped call's fetch, and the threads the
@@ -131,6 +131,8 @@ fn schema(pack: &PackRun<'_>, tool: &str) -> Value {
 enum Reply {
     /// Answers an HTML page with this status and this body, then closes.
     Page(&'static str, &'static str),
+    /// An opaque response with non-UTF-8 bytes.
+    Binary,
     /// Closes without an answer.
     Nothing,
     /// Stays open until the client closes the connection.
@@ -176,6 +178,9 @@ fn serve_on_a_port(reply: Reply) -> (u16, Receiver<Event>) {
                 );
                 let _ = socket.write_all(head.as_bytes());
                 let _ = socket.write_all(body.as_bytes());
+            }
+            Reply::Binary => {
+                let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 4\r\nConnection: close\r\n\r\n\x00\xFF\r\n");
             }
             Reply::Nothing => {}
             Reply::Hold => {
@@ -243,7 +248,7 @@ fn the_plugin_inserts_the_one_pack_runvil_web() {
 }
 
 #[test]
-fn the_pack_has_no_prelude_help_and_both_tools_expose_authoring_notes() {
+fn the_pack_has_no_prelude_help_and_all_tools_expose_authoring_notes() {
     let loaded = loaded();
     assert_eq!(loaded.pack_help(PACK), Ok(String::new()));
 
@@ -257,6 +262,10 @@ fn the_pack_has_no_prelude_help_and_both_tools_expose_authoring_notes() {
     assert!(fetch_help.contains("40,000"));
     assert!(fetch_help.contains("8 MiB"));
 
+    let download = loaded
+        .tool_help(PACK, "download")
+        .expect("download help loads");
+    assert!(download.contains("web/download"));
     let search_help = loaded.tool_help(PACK, "search").expect("search help loads");
     assert!(!search_help.is_empty());
     assert!(search_help.starts_with('#'));
@@ -277,7 +286,7 @@ fn tool_help_returns_empty_for_unknown_packs_and_tools() {
 }
 
 #[test]
-fn an_instance_lists_fetch_and_search_under_the_names_the_host_derives() {
+fn an_instance_lists_the_tools_under_the_names_the_host_derives() {
     let loaded = loaded();
     let pack = loaded.new_pack(PACK).expect("the Pack instance is made");
     let tools: Vec<(&str, Option<&str>, &str, bool)> = pack
@@ -308,6 +317,12 @@ fn an_instance_lists_fetch_and_search_under_the_names_the_host_derives() {
                 None,
                 "Search the web and return a list of results (title, url, description).",
                 false
+            ),
+            (
+                "download",
+                None,
+                "Save the complete response body to a file, replacing its contents.",
+                true
             )
         ]
     );
@@ -349,7 +364,7 @@ fn help_and_execution_list_the_same_schemas_under_the_loaded_policy() {
     let web = Web::with_fetch_config(loopback_policy()).expect("the Plugin loads");
     let tools = web.tools(PACK);
     assert!(web.tools("other/pack").is_empty());
-    assert_eq!(tools.len(), 2);
+    assert_eq!(tools.len(), 3);
     assert_eq!(
         tools[0].input_schema["properties"]["max_chars"]["maximum"],
         LOOPBACK_MAX_CHARS
@@ -652,4 +667,39 @@ fn application_settings_are_objects_and_an_absent_search_grant_stays_absent() {
     assert!(Web::load_with("{ }").unwrap().startup.is_none());
     let web = Web::load_with(r#"{"providers":{}}"#).unwrap();
     assert_eq!(web.startup.as_deref(), Some("{}"));
+}
+
+#[test]
+fn download_preserves_binary_and_html_and_does_not_write_on_failure() {
+    let loaded = loaded_for_loopback();
+    let pack = loaded.new_pack(PACK).expect("pack");
+    let path = "/saved";
+    let download = |reply| {
+        let (url, _events) = serve(reply);
+        pack.call("download", &json!({"url":url,"path":path}).to_string())
+            .expect("contract")
+            .expect("download response")
+    };
+    assert_eq!(download(Reply::Binary).text(), "Saved 4 bytes.");
+    assert_eq!(
+        pack.files().read(path, 0, 100).expect("file"),
+        b"\0\xff\r\n"
+    );
+    let html = "<html>\r\n<b>café</b></html>";
+    assert!(
+        download(Reply::Page("200 OK", html))
+            .text()
+            .starts_with("Saved ")
+    );
+    for status in ["404 Not Found", "206 Partial Content"] {
+        assert!(
+            !download(Reply::Page(status, "partial"))
+                .text()
+                .starts_with("Saved ")
+        );
+        assert_eq!(
+            pack.files().read(path, 0, 100).expect("file"),
+            html.as_bytes()
+        );
+    }
 }

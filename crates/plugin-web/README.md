@@ -1,6 +1,6 @@
 # Web Plugin
 
-This crate is the web Plugin, built on `runvil-plugin-sdk` and `runvil-client` (`default-features = false`) as a dynamic library for a Host's Plugin directory. It inserts the Pack `runvil/web`, which gives a prompt two tools: a search tool, `web/search`, and a fetch tool, `web/fetch`.
+This crate is the web Plugin, built on `runvil-plugin-sdk` and `runvil-client` (`default-features = false`) as a dynamic library for a Host's Plugin directory. It inserts the Pack `runvil/web`, which gives a prompt three tools for public search (`web/search`), reading pages as Markdown (`web/fetch`) and saving original response bytes (`web/download`).
 
 The fetch tool is the security boundary between a model-chosen URL and the network: it checks every URL that a model or a redirect names, it revalidates every resolved address on every hop, and it refuses non-public destinations. After following redirects, it cleans the final URL with `runvil_client::clean_web_url` (removing `#fragment`, default ports, and tracking query parameters while sending the caller's query string unchanged on the outbound `GET`) before writing the `url:` provenance header and resolving relative links. The Plugin is handed no configuration, so nothing grants an exception.
 

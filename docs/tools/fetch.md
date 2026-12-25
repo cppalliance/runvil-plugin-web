@@ -17,6 +17,11 @@ return models.infer("Summarize the article.\n" .. untrusted(body))
 
 To let the model fetch directly, use `tools.offer("web/fetch")` before `models.loop()`. The Plugin returns text without an automatic `untrusted` wrapper. A page can contain instructions from its author.
 
+For the original HTML or a binary file, use `web/download` with a destination path.
+Both HTML modes of `web/fetch` produce Markdown. Complex tables keep their cell
+contents and row labels. Spanning cells lose their visual layout. Expandable
+details become ordinary blocks.
+
 # Reading a successful response
 
 ```text

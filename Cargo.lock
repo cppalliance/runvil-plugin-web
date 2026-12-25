@@ -1405,7 +1405,7 @@ dependencies = [
 [[package]]
 name = "runvil-client"
 version = "0.3.0"
-source = "git+https://github.com/cppalliance/runvil-core?rev=b3e69341b98e46bb57aa8cbcd7097097cc816d03#b3e69341b98e46bb57aa8cbcd7097097cc816d03"
+source = "git+https://github.com/cppalliance/runvil-core?rev=c8b5ba6d1f2ff09c0d99322e6b011c067ba828a7#c8b5ba6d1f2ff09c0d99322e6b011c067ba828a7"
 dependencies = [
  "bytes",
  "httpdate",
@@ -1421,8 +1421,8 @@ dependencies = [
 
 [[package]]
 name = "runvil-plugin-sdk"
-version = "0.12.0"
-source = "git+https://github.com/cppalliance/runvil-plugin-api?rev=3b4e2085b86d1192bbffc06e5e51fefa8f5cc83a#3b4e2085b86d1192bbffc06e5e51fefa8f5cc83a"
+version = "0.13.0"
+source = "git+https://github.com/cppalliance/runvil-plugin-api?rev=622b5498c7d41a07651f2cfd5fac2e75454a1bd0#622b5498c7d41a07651f2cfd5fac2e75454a1bd0"
 dependencies = [
  "runvil-plugin-sys",
  "serde",
@@ -1431,25 +1431,26 @@ dependencies = [
 
 [[package]]
 name = "runvil-plugin-sys"
-version = "0.12.0"
-source = "git+https://github.com/cppalliance/runvil-plugin-api?rev=3b4e2085b86d1192bbffc06e5e51fefa8f5cc83a#3b4e2085b86d1192bbffc06e5e51fefa8f5cc83a"
+version = "0.13.0"
+source = "git+https://github.com/cppalliance/runvil-plugin-api?rev=622b5498c7d41a07651f2cfd5fac2e75454a1bd0#622b5498c7d41a07651f2cfd5fac2e75454a1bd0"
 
 [[package]]
 name = "runvil-providers"
 version = "0.3.0"
-source = "git+https://github.com/cppalliance/runvil-core?rev=b3e69341b98e46bb57aa8cbcd7097097cc816d03#b3e69341b98e46bb57aa8cbcd7097097cc816d03"
+source = "git+https://github.com/cppalliance/runvil-core?rev=c8b5ba6d1f2ff09c0d99322e6b011c067ba828a7#c8b5ba6d1f2ff09c0d99322e6b011c067ba828a7"
 dependencies = [
  "percent-encoding",
  "runvil-types",
  "serde",
  "serde_json",
+ "sha2",
  "url",
 ]
 
 [[package]]
 name = "runvil-types"
 version = "0.3.0"
-source = "git+https://github.com/cppalliance/runvil-core?rev=b3e69341b98e46bb57aa8cbcd7097097cc816d03#b3e69341b98e46bb57aa8cbcd7097097cc816d03"
+source = "git+https://github.com/cppalliance/runvil-core?rev=c8b5ba6d1f2ff09c0d99322e6b011c067ba828a7#c8b5ba6d1f2ff09c0d99322e6b011c067ba828a7"
 dependencies = [
  "serde",
  "serde_json",

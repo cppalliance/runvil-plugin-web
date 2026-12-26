@@ -1405,7 +1405,7 @@ dependencies = [
 [[package]]
 name = "runvil-client"
 version = "0.3.0"
-source = "git+https://github.com/cppalliance/runvil-core?rev=d0089f031c760062baf8d6f59d4bec5e35c759fc#d0089f031c760062baf8d6f59d4bec5e35c759fc"
+source = "git+https://github.com/cppalliance/runvil-core?rev=28dd950cf44aa6022d0a7a6a24d36828c175242f#28dd950cf44aa6022d0a7a6a24d36828c175242f"
 dependencies = [
  "bytes",
  "httpdate",
@@ -1437,7 +1437,7 @@ source = "git+https://github.com/cppalliance/runvil-plugin-api?rev=71ec7c01a1301
 [[package]]
 name = "runvil-providers"
 version = "0.3.0"
-source = "git+https://github.com/cppalliance/runvil-core?rev=d0089f031c760062baf8d6f59d4bec5e35c759fc#d0089f031c760062baf8d6f59d4bec5e35c759fc"
+source = "git+https://github.com/cppalliance/runvil-core?rev=28dd950cf44aa6022d0a7a6a24d36828c175242f#28dd950cf44aa6022d0a7a6a24d36828c175242f"
 dependencies = [
  "percent-encoding",
  "runvil-types",
@@ -1450,7 +1450,7 @@ dependencies = [
 [[package]]
 name = "runvil-types"
 version = "0.3.0"
-source = "git+https://github.com/cppalliance/runvil-core?rev=d0089f031c760062baf8d6f59d4bec5e35c759fc#d0089f031c760062baf8d6f59d4bec5e35c759fc"
+source = "git+https://github.com/cppalliance/runvil-core?rev=28dd950cf44aa6022d0a7a6a24d36828c175242f#28dd950cf44aa6022d0a7a6a24d36828c175242f"
 dependencies = [
  "serde",
  "serde_json",

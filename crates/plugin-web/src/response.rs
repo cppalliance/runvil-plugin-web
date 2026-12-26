@@ -18,6 +18,7 @@ use readabilityrs::{MarkdownOptions, Readability, ReadabilityOptions};
 use url::Url;
 
 use crate::error::{FetchError, SafeUrl};
+use crate::html_tree::{TooDeep, parse};
 use crate::url_policy::MAX_URL_CHARS;
 
 /// The length in characters below which an extracted article is replaced by
@@ -165,35 +166,40 @@ pub(crate) fn decode_body(
 /// whole page is over `max_chars` characters, the most a fetch returns: the
 /// page would be cut, and the cut could drop the article. An empty article
 /// always gives way to the whole page, which the caller then cuts at
-/// `max_chars`. Rendering never fails: the worst case is an empty string when
-/// even the whole-page rendering produces no text.
+/// `max_chars`. The text is empty when even the whole-page rendering produces
+/// none.
 ///
 /// Each relative link and image source in what is rendered is made absolute
 /// against `base_url`, the URL the page was served from, as [`absolutize`]
 /// says, so a model can fetch what the markdown links to. On the readability
 /// path this happens after `readabilityrs` has picked each image's source,
 /// which may come from `data-src` or `srcset` rather than `src`.
+///
+/// # Errors
+/// Returns [`TooDeep`] when the page nests too deeply to render, before
+/// `readabilityrs` sees it. Resolving the links writes the page out as HTML
+/// again, and that can parse to another tree, so the tree [`htmd`] renders is
+/// checked as well. `readabilityrs` edits the HTML before it parses it, so
+/// this does not bound the depth of the tree it builds: it renders without
+/// unbounded recursion, and a crafted page can still make it slow.
 pub(crate) fn extract_html(
     html: &str,
     base_url: Option<&Url>,
     raw: bool,
     max_chars: usize,
-) -> (String, Extraction) {
-    let document = base_url.and_then(|_| parse(html));
-    let base = document
-        .as_ref()
-        .zip(base_url)
-        .and_then(|(document, page_url)| LinkBase::of(document, page_url));
-    let render_whole_page = |document: Option<Handle>| {
-        let html = document
-            .zip(base.as_ref())
-            .and_then(|(document, base)| absolutize(document, base, html.len()))
-            .unwrap_or_else(|| html.to_owned());
-        whole_page(&html)
+) -> Result<(String, Extraction), TooDeep> {
+    let document = parse(html)?;
+    let base = base_url.and_then(|page_url| LinkBase::of(&document, page_url));
+    let render_whole_page = |document: Handle| {
+        let resolved = base
+            .as_ref()
+            .and_then(|base| absolutize(document, base, html.len()));
+        let tree = parse(resolved.as_deref().unwrap_or(html))?;
+        Ok(whole_page(&tree))
     };
 
     if raw {
-        return (render_whole_page(document), Extraction::RawHtml);
+        return Ok((render_whole_page(document)?, Extraction::RawHtml));
     }
 
     let options = ReadabilityOptions::default();
@@ -211,7 +217,7 @@ pub(crate) fn extract_html(
             let content = standardize_all(&article.content?, article.title.as_deref());
             let content = base
                 .as_ref()
-                .and_then(|base| absolutize(parse(&content)?, base, content.len()))
+                .and_then(|base| absolutize(parse(&content).ok()?, base, content.len()))
                 .unwrap_or(content);
             Some(html_to_markdown(&content, &markdown_options))
         })
@@ -219,34 +225,29 @@ pub(crate) fn extract_html(
 
     let article_chars = article_markdown.trim().chars().count();
     if article_chars >= SHORT_ARTICLE_CHARS {
-        return (article_markdown, Extraction::Readability);
+        return Ok((article_markdown, Extraction::Readability));
     }
-    let page_markdown = render_whole_page(document);
+    let page_markdown = render_whole_page(document)?;
     let page_chars = page_markdown.trim().chars().count();
     if article_chars >= MIN_ARTICLE_CHARS && article_chars * MIN_ARTICLE_SHARE >= page_chars {
-        return (article_markdown, Extraction::Readability);
+        return Ok((article_markdown, Extraction::Readability));
     }
     // The fetch cuts the markdown as it is, untrimmed, so the fit is
     // checked the same way.
     let (_, page_is_cut) = truncate_to_chars(&page_markdown, max_chars);
     if page_chars == 0 || (article_chars > 0 && page_is_cut) {
-        return (article_markdown, Extraction::Readability);
+        return Ok((article_markdown, Extraction::Readability));
     }
-    (page_markdown, Extraction::RawHtml)
+    Ok((page_markdown, Extraction::RawHtml))
 }
 
-/// Renders a whole HTML document to markdown, leaving out [`SKIPPED_TAGS`].
-fn whole_page(html: &str) -> String {
+/// Renders the tree of a whole HTML document to markdown, leaving out
+/// [`SKIPPED_TAGS`].
+fn whole_page(document: &Handle) -> String {
     htmd::HtmlToMarkdown::builder()
         .skip_tags(SKIPPED_TAGS.to_vec())
         .build()
-        .convert(html)
-        .unwrap_or_default()
-}
-
-/// Parses `html` into the tree `htmd` renders from.
-fn parse(html: &str) -> Option<Handle> {
-    htmd::HtmlToMarkdown::new().html_to_tree(html).ok()
+        .tree_to_markdown(document)
 }
 
 /// What a page's relative references resolve against.
@@ -466,9 +467,16 @@ mod tests {
     use super::{Extraction, LinkBase, absolutize, parse};
     use crate::url_policy::MAX_URL_CHARS;
 
-    /// [`super::extract_html`] with no cap on the length of the result.
+    /// [`super::extract_html`] with no cap on the length of the result,
+    /// on a page that is not too deep.
     fn extract_html(html: &str, base_url: Option<&Url>, raw: bool) -> (String, Extraction) {
-        super::extract_html(html, base_url, raw, usize::MAX)
+        super::extract_html(html, base_url, raw, usize::MAX).expect("the page is not too deep")
+    }
+
+    /// [`super::extract_html`] on a page that is not too deep, with no base
+    /// URL and the result capped at `max_chars`.
+    fn extract_html_within(html: &str, max_chars: usize) -> (String, Extraction) {
+        super::extract_html(html, None, false, max_chars).expect("the page is not too deep")
     }
 
     /// Parses `s` into a [`Url`], panicking with context on failure.
@@ -856,10 +864,10 @@ mod tests {
         let (page, _mode) = extract_html(&html, None, true);
         let page_chars = page.chars().count();
 
-        let (fits, mode) = super::extract_html(&html, None, false, page_chars);
+        let (fits, mode) = extract_html_within(&html, page_chars);
         assert_eq!(mode, Extraction::RawHtml, "got: {fits}");
 
-        let (markdown, mode) = super::extract_html(&html, None, false, page_chars - 1);
+        let (markdown, mode) = extract_html_within(&html, page_chars - 1);
         assert_eq!(mode, Extraction::Readability, "got: {markdown}");
         assert!(!markdown.contains("Story number"), "got: {markdown}");
     }
@@ -880,10 +888,10 @@ mod tests {
             "got: {page:?}"
         );
 
-        let (fits, mode) = super::extract_html(&html, None, false, page_chars);
+        let (fits, mode) = extract_html_within(&html, page_chars);
         assert_eq!(mode, Extraction::RawHtml, "got: {fits}");
 
-        let (markdown, mode) = super::extract_html(&html, None, false, page_chars - 1);
+        let (markdown, mode) = extract_html_within(&html, page_chars - 1);
         assert_eq!(mode, Extraction::Readability, "got: {markdown}");
     }
 
@@ -894,7 +902,7 @@ mod tests {
         let (page, _mode) = extract_html(&html, None, true);
         assert!(!page.trim().is_empty(), "got: {page}");
 
-        let (markdown, mode) = super::extract_html(&html, None, false, 1);
+        let (markdown, mode) = extract_html_within(&html, 1);
 
         assert_eq!(mode, Extraction::RawHtml, "got: {markdown}");
         assert_eq!(markdown, page);

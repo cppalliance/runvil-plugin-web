@@ -265,6 +265,7 @@ mod address;
 mod config;
 mod error;
 mod fetch;
+mod html_tree;
 #[cfg(test)]
 mod mock_brave;
 mod redirect;

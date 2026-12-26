@@ -395,6 +395,31 @@ mod brave;
 mod responses;
 
 #[tokio::test]
+async fn pdf_links_leave_the_requested_result_and_site_slots_for_the_next_article() {
+    let pdf = serde_json::json!({"url":"https://example.com/first.pdf"});
+    let download = serde_json::json!({"url":"https://example.com/report?format=pdf"});
+    let article = serde_json::json!({"url":"https://example.com/article"});
+    for candidates in [
+        serde_json::json!([pdf, article]),
+        serde_json::json!([pdf, download, article]),
+    ] {
+        let (mock, seen) = brave_answering(candidates).await;
+        let output = search(
+            &mock.base_url(),
+            serde_json::json!({"query":"report","count":1}),
+        )
+        .await
+        .expect("search");
+        let data: Value = serde_json::from_str(output.text()).expect("result");
+        let hits = data["results"].as_array().expect("list");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["url"], "https://example.com/article");
+        assert_eq!(seen.try_recv().expect("one request").params["count"], "3");
+        assert!(seen.try_recv().is_err());
+    }
+}
+
+#[tokio::test]
 async fn search_omits_pdf_files_preserving_other_hits_in_order() {
     let (mock, _seen) = brave_answering(serde_json::json!([
         {"url":"https://a.example/filing.PdF?tracking=1#page=4"},

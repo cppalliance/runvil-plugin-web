@@ -15,9 +15,8 @@
 //! Host derives the name the model calls each by from its Lua id.
 //!
 //! The Lua prelude exports web.fetch_to_store for private article reads.
-//! It takes no configuration. A Host says where a
-//! search goes in its resources, which every tool call is lent. The
-//! fetch tool needs nothing from a Host.
+//! A Host configures search through startup settings or per-call resources.
+//! The fetch policy is fixed.
 //!
 //! `cargo build -p plugin-web --release` writes `plugin_web.dll` on
 //! Windows, `libplugin_web.so` on Linux, and `libplugin_web.dylib` on
@@ -94,7 +93,7 @@
 //! hostnames, which keep and drop the results from those hosts. The tool
 //! refuses an argument it does not know.
 //!
-//! The tool delegates to [`runvil_client::WebSearchClient`], which sends
+//! The tool calls [`runvil_client::WebSearchClient::search_filtered`], which sends
 //! the validated search to Brave Web Search (`GET {base_url}/web/search`)
 //! using the Host's `runvil/web-search` resource entry.
 //! The client validates two-letter ASCII country codes, two- or
@@ -104,14 +103,20 @@
 //! characters, and `extra_snippets` at 3 snippets of 600 characters
 //! each, canonicalizes result URLs with [`runvil_client::clean_web_url`]
 //! (removing `#fragment`, default ports, and tracking query parameters
-//! such as `utm_*`, `fbclid`, `gclid`, and `srsltid`), deduplicates
-//! identical cleaned URLs, filters domains, and keeps at most two
-//! results per host (grouping `www.` with its bare host).
+//! such as `utm_*`, `fbclid`, `gclid`, and `srsltid`), and filters domains.
+//! The Plugin rejects links that identify PDFs by path or download
+//! parameters before the client deduplicates cleaned URLs, keeps up to
+//! two results per site (grouping `www.` with its bare domain) and stops
+//! at `count`. Later hits in the same response can fill those places.
 //!
 //! The answer is trusted output: compact JSON holding an object with the
 //! normalized `query` and a `results` array. Each result has a `title`,
 //! a `url`, and a `description`, plus `age`, `site_name`, and
-//! `extra_snippets` when present.
+//! `extra_snippets` when present. An omitted `web` or `web.results`
+//! section or an empty array gives an empty list. A present `web` must
+//! be an object and its `results`, if present, must be an array. Null or
+//! wrongly typed sections fail as malformed replies. The client skips
+//! unusable entries inside a valid array.
 //!
 //! A call that fails says why in its message, and its kind is one of
 //! four:
@@ -142,9 +147,18 @@
 //!
 //! # Where a search goes
 //!
-//! Every tool call is lent the Host's resources: the JSON text of an
-//! object keyed by resource name, as it was when the call started. The
-//! search tool reads one entry of it, `runvil/web-search`, via
+//! The Host supplies a JSON settings object when the Plugin loads.
+//! A nonempty object fixes the search settings for every Pack until
+//! unload. Only its `runvil/web-search` entry is retained. If the object
+//! contains only unrelated settings, search stays unavailable even if a
+//! call supplies a valid key. With an empty startup object (`{}`), the
+//! Plugin reads the resources supplied at the start of each call, so key
+//! changes and removals take effect on the next call.
+//!
+//! Agent resolves settings once at application startup. Restart the Agent
+//! daemon to apply key changes or removals across runs.
+//!
+//! The search tool reads the selected `runvil/web-search` entry via
 //! [`runvil_client::WebSearchResource::from_resources_json`]. Version 1
 //! configures Brave Web Search directly. Every Plugin receiving
 //! these resources can read the key, so the Host must trust each one:
@@ -166,11 +180,8 @@
 //! in effect. A different key proceeds independently.
 //! Switching back to the first key honors its remaining wait.
 //!
-//! When a Host leaves the `runvil/web-search` entry out, the Pack and
-//! its fetch tool work normally, and a search fails as a transport error
-//! when called. Each call reads the entry it was lent, so a Host can
-//! update where the next search goes between calls. Agent keeps the
-//! resource for the active run and applies key changes to new runs.
+//! When the selected settings omit `runvil/web-search`, fetch and
+//! download work normally and search returns a transport error.
 //!
 //! The search client honors the system's proxy settings, read when the
 //! Plugin loads (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`,
@@ -224,9 +235,9 @@
 //!   default credentials.
 //! - No output and no failure names the address a host name resolved to,
 //!   or the range that blocks it.
-//! - A search starts at the Brave endpoint configured by the Host's
-//!   `runvil/web-search` entry. The call validates the version 1 entry
-//!   before sending a request.
+//! - A search validates the version 1 `runvil/web-search` entry before
+//!   sending a request. Only an empty startup object enables per-call
+//!   search resources.
 //! - [`Web`] owns one [`runvil_client::WebSearchClient`], cloned into
 //!   every Pack instance, so concurrent searches share its HTTP
 //!   connection pools and one limiter per Brave key.
@@ -259,7 +270,7 @@ mod address;
     not(test),
     expect(
         dead_code,
-        reason = "the Plugin is handed no configuration, so only the crate's tests build a custom fetch policy"
+        reason = "the Plugin uses a fixed fetch policy, so only tests build a custom policy"
     )
 )]
 mod config;

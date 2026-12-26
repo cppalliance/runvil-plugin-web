@@ -1,7 +1,7 @@
-//! The `web_search` tool: validate a search's arguments, read the
-//! `runvil/web-search` entry of the Host's resources, execute the search
-//! through [`WebSearchClient`] on the Plugin's runtime, and return the
-//! results as trusted compact JSON.
+//! The `web_search` tool validates arguments and reads `runvil/web-search`
+//! from the startup settings or call resources selected by the Pack.
+//! It runs [`WebSearchClient`] on the Plugin's runtime and returns trusted
+//! compact JSON.
 //!
 //! The Host polls a call on a thread of its own, which has no context of
 //! the Plugin's runtime, and [`WebSearchClient`] needs that context for
@@ -114,9 +114,9 @@ impl WebSearch {
         })
     }
 
-    /// Validates `args`, reads where the search goes from `resources`, the
-    /// JSON text of the Host's resources, runs the search on the Plugin's
-    /// runtime, and returns the results as trusted compact JSON. Dropping
+    /// Validates `args`, reads where the search goes from `resources`,
+    /// runs the search on the Plugin's runtime, and returns the results
+    /// as trusted compact JSON. Dropping
     /// the returned future aborts the search. While queued, the call can
     /// be cancelled without delaying the next send for that Brave key.
     ///
@@ -138,15 +138,18 @@ impl WebSearch {
         // The task is all the call awaits, so both the rate-limiter sleep
         // and the HTTP exchange run inside the Plugin's tokio runtime.
         let client = self.client.clone();
-        let search = async move { client.search(&resource, &request).await };
+        let search = async move {
+            client
+                .search_filtered(&resource, &request, |hit| !pdf_link(&hit.url))
+                .await
+        };
         let Some(searched) = task::run(&self.runtime, search).await else {
             return Err(ToolError::new(
                 ToolErrorKind::Other,
                 "web_search: the search task did not finish",
             ));
         };
-        let mut results = searched.map_err(tool_error)?;
-        results.results.retain(|hit| !pdf_link(&hit.url));
+        let results = searched.map_err(tool_error)?;
         let body = serde_json::to_string(&results).map_err(|_| {
             ToolError::new(
                 ToolErrorKind::Other,
@@ -158,7 +161,7 @@ impl WebSearch {
     }
 }
 
-/// Drop links identifying a PDF before any caller sees them. Avoid probing
+/// Identify PDF links before the client counts results. Avoid probing
 /// results over the network or mistaking an article about PDFs for a file.
 fn pdf_link(link: &str) -> bool {
     let Ok(url) = url::Url::parse(link) else {

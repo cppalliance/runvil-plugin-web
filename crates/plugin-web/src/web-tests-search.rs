@@ -13,7 +13,7 @@ use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use runvil_plugin_sdk::sys::RV_OK;
-use runvil_plugin_sdk::testing::{Call, Loaded, PackRun, ToolResult};
+use runvil_plugin_sdk::testing::{Call, Loaded, PackRun, ToolResult, load_with};
 use runvil_plugin_sdk::{Caller, Plugin, ToolError, ToolErrorKind, ToolOutput};
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
@@ -110,6 +110,52 @@ fn resources_without_the_entry_fail_a_search_as_transport_and_send_no_request() 
             Ok(ToolOutput::trusted(no_web_search().message()))
         );
     }
+    brave.assert_empty();
+}
+
+#[test]
+fn startup_search_settings_override_changed_and_omitted_call_resources() {
+    let startup = BraveServer::start();
+    let later = BraveServer::start();
+    let settings = resources(&startup.base_url(), BRAVE_KEY, 100.0);
+    let loaded = load_with::<Web>(&settings).expect("load with startup search");
+    let mut pack = loaded.new_pack(PACK).expect("create Pack");
+    for call_resources in [
+        resources(&later.base_url(), ROTATED_KEY, 100.0),
+        resources(&later.base_url(), "another-key", 200.0),
+        "{}".to_owned(),
+    ] {
+        pack = pack.with_resources(call_resources);
+        search_as_script(&pack).expect("startup search still works");
+        assert_eq!(startup.next(BRAVE_KEY).params["q"], "rust");
+    }
+    startup.assert_empty();
+    later.assert_empty();
+}
+
+#[test]
+fn unrelated_startup_settings_keep_search_unavailable_even_with_a_later_key() {
+    let brave = BraveServer::start();
+    let loaded = load_with::<Web>(r#"{"providers":{}}"#).expect("load with unrelated settings");
+    let pack = brave.pack(&loaded, BRAVE_KEY, 100.0);
+    assert_eq!(search_as_script(&pack), Err(no_web_search()));
+    let pack = pack.with_resources("{}");
+    assert_eq!(search_as_script(&pack), Err(no_web_search()));
+    brave.assert_empty();
+}
+
+#[test]
+fn empty_startup_settings_follow_key_rotation_and_removal_on_the_same_pack() {
+    let brave = BraveServer::start();
+    let loaded = load_with::<Web>("{}").expect("load with per-call resources");
+    let mut pack = loaded.new_pack(PACK).expect("create Pack");
+    for key in [BRAVE_KEY, ROTATED_KEY] {
+        pack = pack.with_resources(resources(&brave.base_url(), key, 100.0));
+        search_as_script(&pack).expect("search with the current key");
+        assert_eq!(brave.next(key).params["q"], "rust");
+    }
+    let pack = pack.with_resources("{}");
+    assert_eq!(search_as_script(&pack), Err(no_web_search()));
     brave.assert_empty();
 }
 

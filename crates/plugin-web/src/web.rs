@@ -4,11 +4,10 @@
 //! [`WebPack`] is one run's instance of the Pack `runvil/web`: it lists
 //! the Pack's three tools and performs their calls.
 //!
-//! Both clients are built once, when the Plugin loads, the fetch client
-//! over the default fetch policy. The Plugin is handed no configuration,
-//! so nothing a Host or a prompt passes reaches that policy. What a Host
-//! does pass is its resources, which every call is lent, and a search
-//! reads where it goes from them.
+//! Both clients are built once, when the Plugin loads. The fetch policy
+//! is fixed. A nonempty startup object determines search availability
+//! and settings until unload. An empty object lets each call supply its
+//! own search resource.
 
 use std::error::Error;
 
@@ -56,6 +55,8 @@ impl std::fmt::Debug for Web {
 
 /// Shared clients and load-time search settings.
 pub struct Web {
+    /// `None` selects per-call resources. `Some("{}")` means the startup
+    /// settings omitted search, so every Pack must keep it unavailable.
     startup: Option<std::sync::Arc<str>>,
     /// The hardened client every fetch goes through, built once, so every
     /// run shares one connection pool.
@@ -176,8 +177,8 @@ impl Plugin for Web {
             serde_json::from_str(credentials)
                 .map_err(|_| Refusal::new("invalid application settings"))?;
         let mut web = Self::load()?;
-        // An empty object is the legacy SDK load. An application snapshot
-        // without a search grant must never accept credentials from a call.
+        // Check before retaining just the search entry: even unrelated
+        // startup settings prevent later calls from supplying a key.
         if !input.is_empty() {
             input.retain(|name, _| name == "runvil/web-search");
             web.startup = Some(serde_json::Value::Object(input).to_string().into());

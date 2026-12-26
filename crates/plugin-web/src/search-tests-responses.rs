@@ -78,21 +78,28 @@ async fn stalling_server_times_out_as_transport() {
 }
 
 #[tokio::test]
-async fn a_reply_without_a_web_section_is_an_empty_search() {
-    let mock = MockServer::spawn(Router::new().route(ROUTE, get(|| async { "{}" }))).await;
-    let output = search(&mock.base_url(), query("hi"))
-        .await
-        .expect("empty search");
-    assert_eq!(output.text(), r#"{"query":"hi","results":[]}"#);
+async fn omitted_sections_and_empty_results_are_successful_searches() {
+    for body in ["{}", r#"{"web":{}}"#, r#"{"web":{"results":[]}}"#] {
+        let mock =
+            MockServer::spawn(Router::new().route(ROUTE, get(move || async move { body }))).await;
+        let output = search(&mock.base_url(), query("hi"))
+            .await
+            .expect("empty search");
+        assert_eq!(output.text(), r#"{"query":"hi","results":[]}"#, "{body}");
+    }
 }
 
 #[tokio::test]
 async fn malformed_result_containers_fail_as_backend_errors() {
     for body in [
+        "null",
+        "[]",
         r#"{"web":null}"#,
         r#"{"web":"bad"}"#,
+        r#"{"web":[]}"#,
         r#"{"web":{"results":null}}"#,
         r#"{"web":{"results":"bad"}}"#,
+        r#"{"web":{"results":{}}}"#,
     ] {
         let mock =
             MockServer::spawn(Router::new().route(ROUTE, get(move || async move { body }))).await;

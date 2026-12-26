@@ -9,7 +9,7 @@
 //! search as a task on the runtime, through [`task::run`], and awaits the
 //! task, which wakes the call when it ends.
 
-use runvil_client::{Error, ErrorCode, SearchRequest, WebSearchClient, WebSearchResource};
+use runvil_client::{SearchFailure, SearchRequest, WebSearchClient, WebSearchResource};
 use runvil_plugin_sdk::{ToolError, ToolErrorKind, ToolOutput};
 use tokio::runtime::Handle;
 
@@ -181,16 +181,15 @@ fn pdf_link(link: &str) -> bool {
             })
 }
 
-/// Maps a [`runvil_client::Error`] from argument validation, resource
-/// parsing, or the search exchange into the [`ToolError`] the SDK returns.
-pub(crate) fn tool_error(err: Error) -> ToolError {
-    let kind = match err.code {
-        ErrorCode::ToolInvalidArguments => ToolErrorKind::InvalidArguments,
-        ErrorCode::Transport | ErrorCode::Timeout => ToolErrorKind::Transport,
-        ErrorCode::ToolBackend => ToolErrorKind::Backend,
-        _ => ToolErrorKind::Other,
+/// Reports the search client's failure category and redacted message to the SDK.
+fn tool_error(err: impl Into<SearchFailure>) -> ToolError {
+    let (kind, message) = match err.into() {
+        SearchFailure::InvalidArguments(message) => (ToolErrorKind::InvalidArguments, message),
+        SearchFailure::Transport(message) => (ToolErrorKind::Transport, message),
+        SearchFailure::Backend(message) => (ToolErrorKind::Backend, message),
+        SearchFailure::Other(message) => (ToolErrorKind::Other, message),
     };
-    ToolError::new(kind, err.message)
+    ToolError::new(kind, message)
 }
 
 #[cfg(test)]

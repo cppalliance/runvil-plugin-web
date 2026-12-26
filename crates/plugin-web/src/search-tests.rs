@@ -328,6 +328,38 @@ async fn arguments_are_validated_before_the_entry_is_read() {
             "web_search: the host offers no web search right now"
         ))
     );
+    let bad_country = serde_json::json!({ "query": "hi", "country": "USA" });
+    let (mock, seen) = brave_answering(serde_json::json!([])).await;
+    let valid_res = serde_json::json!({
+        runvil_client::WEB_SEARCH_RESOURCE: {
+            "version": 1,
+            "provider": "brave",
+            "api_key": "test-key",
+            "base_url": mock.base_url(),
+            "max_rps": 100.0
+        }
+    })
+    .to_string();
+    let broken_res = serde_json::json!({
+        runvil_client::WEB_SEARCH_RESOURCE: {
+            "version": 1,
+            "provider": "brave",
+            "api_key": "test-key",
+            "base_url": "ftp://invalid.example"
+        }
+    })
+    .to_string();
+    for resources in ["{}", broken_res.as_str(), valid_res.as_str()] {
+        assert_eq!(
+            tool.call(bad_country.clone(), resources).await,
+            Err(ToolError::new(
+                ToolErrorKind::InvalidArguments,
+                "web_search: country must be two ASCII letters"
+            )),
+            "resources={resources}"
+        );
+    }
+    assert!(seen.try_recv().is_err());
 }
 
 /// A runtime that has shut down drops a task as it is spawned, which is

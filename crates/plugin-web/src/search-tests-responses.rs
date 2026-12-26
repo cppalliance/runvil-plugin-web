@@ -87,6 +87,46 @@ async fn a_reply_without_a_web_section_is_an_empty_search() {
 }
 
 #[tokio::test]
+async fn malformed_result_containers_fail_as_backend_errors() {
+    for body in [
+        r#"{"web":null}"#,
+        r#"{"web":"bad"}"#,
+        r#"{"web":{"results":null}}"#,
+        r#"{"web":{"results":"bad"}}"#,
+    ] {
+        let mock =
+            MockServer::spawn(Router::new().route(ROUTE, get(move || async move { body }))).await;
+        assert_eq!(
+            search(&mock.base_url(), query("hi")).await,
+            Err(ToolError::new(
+                ToolErrorKind::Backend,
+                "web_search: malformed search response"
+            )),
+            "body={body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn throttled_429_preserves_backend_error_category() {
+    let mock = MockServer::spawn(Router::new().route(
+        ROUTE,
+        get(|| async {
+            (
+                axum::http::StatusCode::TOO_MANY_REQUESTS,
+                [("x-ratelimit-remaining", "0, 0")],
+                "limit hit",
+            )
+        }),
+    ))
+    .await;
+    let err = search(&mock.base_url(), query("hi"))
+        .await
+        .expect_err("quota exhausted 429");
+    assert_eq!(err.kind(), ToolErrorKind::Backend);
+}
+
+#[tokio::test]
 async fn malformed_success_json_is_a_backend_failure() {
     let mock = MockServer::spawn(Router::new().route(ROUTE, get(|| async { "{" }))).await;
     assert_eq!(

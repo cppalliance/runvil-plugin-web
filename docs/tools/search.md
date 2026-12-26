@@ -53,4 +53,4 @@ The loaded Web Plugin's client uses one limiter per Brave key across Hosts, prom
 
 The initial wait happens before the 30-second timeout for the HTTP exchange, which includes retries. Cancelling a queued search leaves the next opportunity to send available to other callers. A cooldown can outlast the call that triggered it.
 
-Invalid arguments, missing configuration, request failures and invalid replies raise a tool error in Lua. Model calls receive error text. The Plugin rejects Brave responses larger than 8 MiB.
+Invalid arguments, missing configuration, request failures and malformed or invalid replies raise a tool error in Lua. Empty result lists and omitted result sections still succeed. Model calls receive error text. The Plugin rejects Brave responses larger than 8 MiB.

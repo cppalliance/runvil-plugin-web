@@ -26,6 +26,8 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          save-if: ${{ runner.environment == 'github-hosted' }}
 
       - name: Clippy
         env:
@@ -59,6 +61,8 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          save-if: ${{ runner.environment == 'github-hosted' }}
 
       - name: Test
         run: cargo nextest run --locked --workspace --all-features
@@ -97,6 +101,8 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          save-if: ${{ runner.environment == 'github-hosted' }}
 
       # Almost every item is private, so rustdoc checks their docs only
       # with `--document-private-items`.
@@ -162,6 +168,8 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          save-if: ${{ runner.environment == 'github-hosted' }}
 
       - name: Dylint
         run: cargo dylint --all -- --locked --workspace --all-targets --all-features

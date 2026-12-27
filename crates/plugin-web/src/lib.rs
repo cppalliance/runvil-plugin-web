@@ -93,7 +93,10 @@
 //! # The search tool
 //!
 //! A call names a `query` of at most 400 characters. It may also name
-//! `count`, the most results to answer, from 1 to 20; `freshness`, one
+//! `count`, the most results to answer, from 1 to 20; `max_snippets`,
+//! the most extra snippets per result, from 0 to 3 (0 skips extra
+//! snippets for lightweight title and description discovery; omitted uses
+//! rank-tiered defaults); `freshness`, one
 //! of `pd`, `pw`, `pm`, and `py`, for the past day, week, month, and
 //! year; `country` and `search_lang`, a country code and a language
 //! code; `safesearch`, one of `off`, `moderate`, and `strict`; and
@@ -106,16 +109,24 @@
 //! using the Host's `runvil/web-search` resource entry.
 //! The client validates two-letter ASCII country codes, two- or
 //! three-letter ASCII language codes, and multi-label domain names
-//! before waiting to send, cleans HTML markup and character
-//! references, caps titles at 512 characters, descriptions at 2,048
-//! characters, and `extra_snippets` at 3 snippets of 600 characters
-//! each, canonicalizes result URLs with [`runvil_client::clean_web_url`]
+//! before waiting to send, cleans HTML markup, character references, and
+//! inline numeric footnote brackets, caps titles at 512 characters,
+//! descriptions at 512 characters, and `extra_snippets` at 480 characters
+//! each (truncating cleanly at sentence or word boundaries with `"..."`),
+//! omits `site_name` when redundant with the host group, its first DNS
+//! label, or the title suffix, canonicalizes result URLs with
+//! [`runvil_client::clean_web_url`]
 //! (removing `#fragment`, default ports, and tracking query parameters
 //! such as `utm_*`, `fbclid`, `gclid`, and `srsltid`), and filters domains.
 //! The Plugin rejects links that identify PDFs by path or download
 //! parameters before the client deduplicates cleaned URLs, keeps up to
-//! two results per site (grouping `www.` with its bare domain) and stops
-//! at `count`. Later hits in the same response can fill those places.
+//! two results per site (grouping `www.` with its bare domain), stops
+//! at `count`, deduplicates overlapping snippets within each hit and
+//! against `description` (clearing `description` only when a surviving
+//! snippet covers it), and applies `max_snippets` (defaulting by rank to
+//! 2 snippets for results 1 through 3, 1 for results 4 through 6, and 0
+//! for later results; 0 also omits `extra_snippets=true` on the wire).
+//! Later hits in the same response can fill filtered places.
 //!
 //! The answer is trusted output: compact JSON holding an object with the
 //! normalized `query` and a `results` array. Each result has a `title`,

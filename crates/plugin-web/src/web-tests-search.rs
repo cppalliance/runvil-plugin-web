@@ -72,6 +72,7 @@ fn the_search_tools_schema_reaches_the_host_as_json_text() {
             "exclude_domains",
             "freshness",
             "include_domains",
+            "max_snippets",
             "query",
             "safesearch",
             "search_lang"
@@ -266,7 +267,7 @@ fn a_model_call_maps_invalid_arguments_and_backend_errors_to_trusted_output() {
 
 /// Canned Brave Web Search response with markup, entities, fragments,
 /// default ports, tracking query parameters, a duplicate canonical URL,
-/// five snippets (one over 600 characters), and three distinct hits across
+/// five snippets (one over 480 characters), and three distinct hits across
 /// `www.` and bare hostnames so `max_per_host = 2` fires.
 fn brave_reply() -> Value {
     let long_snippet = format!("<em>Zero</em>-cost {}", "x".repeat(650));
@@ -463,15 +464,18 @@ fn a_direct_brave_search_cleans_results_caps_per_host_and_checks_brave_arguments
     assert_eq!(results[0]["title"], "Rust & Safety");
     assert_eq!(results[0]["url"], "https://www.rust-lang.org/learn?keep=1");
     assert_eq!(results[0]["description"], "Fast \u{2014} reliable.");
-    assert_eq!(results[0]["site_name"], "rust-lang.org");
+    assert!(
+        results[0].get("site_name").is_none(),
+        "redundant host fallback site_name is omitted"
+    );
     let snippets = results[0]["extra_snippets"]
         .as_array()
         .expect("extra_snippets array");
-    assert_eq!(snippets.len(), 3, "MAX_SNIPPETS caps extra_snippets at 3");
+    assert_eq!(snippets.len(), 2, "rank #1 keeps at most 2 extra snippets");
     assert_eq!(
         snippets[0].as_str().expect("first snippet").chars().count(),
-        600,
-        "each snippet is capped at 600 characters"
+        480,
+        "each snippet is capped at 480 characters"
     );
     assert!(
         snippets[0]
@@ -479,12 +483,20 @@ fn a_direct_brave_search_cleans_results_caps_per_host_and_checks_brave_arguments
             .expect("first snippet")
             .starts_with("Zero-cost ")
     );
+    assert!(
+        snippets[0]
+            .as_str()
+            .expect("first snippet")
+            .ends_with("...")
+    );
     assert_eq!(snippets[1], "Second.");
-    assert_eq!(snippets[2], "Third.");
     assert_eq!(results[1]["url"], "https://rust-lang.org/tools");
     assert_eq!(results[1]["site_name"], "Official Rust");
     assert_eq!(results[2]["url"], "https://docs.rs/tokio");
-    assert_eq!(results[2]["site_name"], "docs.rs");
+    assert!(
+        results[2].get("site_name").is_none(),
+        "redundant host fallback site_name is omitted"
+    );
 
     let recorded = brave.next(BRAVE_KEY);
     assert_eq!(recorded.params["count"], "12");

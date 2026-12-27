@@ -37,7 +37,7 @@ The response includes the normalized query and a list of results. Each result ha
 }
 ```
 
-Check for `age`, `site_name` and `extra_snippets` before using these optional fields. Search removes fragments, default ports and tracking parameters, applies domain and PDF filters, then merges duplicate URLs and keeps up to two results per site, grouping `www` with the bare domain. The list can be shorter than requested if too few candidates in the response qualify.
+Check for `age`, `site_name` and `extra_snippets` before using these optional fields. Search removes fragments, default ports and tracking parameters, strips inline numeric footnote brackets, applies domain and PDF filters, then merges duplicate URLs and keeps up to two results per site, grouping `www` with the bare domain. Titles and descriptions are capped at 512 characters and extra snippets at 480 characters with clean boundary truncation. Overlapping snippets are deduplicated within each result and against `description` (which can be `""` when a kept snippet covers it), and `site_name` is omitted when it matches the domain, its first label or a title suffix. By default, results 1 through 3 keep up to 2 extra snippets, results 4 through 6 keep up to 1, and later results keep none. Pass `max_snippets` as 0 for title and description discovery without requesting extra snippets, or 1 through 3 to override that cap for every result. The list can be shorter than requested if too few candidates in the response qualify.
 
 # Configuration and errors
 

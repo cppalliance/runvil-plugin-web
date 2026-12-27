@@ -19,6 +19,8 @@ use crate::task;
 const MAX_QUERY_LEN: usize = 400;
 /// The inclusive upper bound on the requested result `count`.
 const MAX_COUNT: u32 = 20;
+/// The inclusive upper bound on requested `max_snippets`.
+const MAX_SNIPPETS: u32 = 3;
 /// The largest accepted free-form string argument (country, language, domain).
 const MAX_STRING_LEN: usize = 128;
 /// The largest number of hostnames accepted in a domain include/exclude list.
@@ -76,6 +78,12 @@ impl WebSearch {
                     "description": "Max number of results.",
                     "minimum": 1,
                     "maximum": MAX_COUNT
+                },
+                "max_snippets": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": MAX_SNIPPETS,
+                    "description": "Maximum extra snippets per result (0..=3). Pass 0 for lightweight title+description discovery. Omit for rank-tiered defaults."
                 },
                 "freshness": {
                     "type": "string",

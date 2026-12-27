@@ -13,7 +13,7 @@ runvil-plugin-sdk = { git = "https://github.com/cppalliance/runvil-plugin-api", 
 # The web search client, its `runvil/web-search` resource entry, its
 # request and result types, and `clean_web_url`, from
 # `cppalliance/runvil-core`, pinned to a commit.
-runvil-client = { version = "0.3.0", git = "https://github.com/cppalliance/runvil-core", rev = "c9be3c0aa963dd8de8421dbff2f731d2822e8995", default-features = false }
+runvil-client = { version = "0.3.0", git = "https://github.com/cppalliance/runvil-core", rev = "8d91fe50ba34116ee6a2a9c00cddf2c837452e96", default-features = false }
 # The fetch tool's HTTP client, over rustls with one crypto backend,
 # aws-lc-rs. reqwest 0.13 has no feature that picks `ring`, and CI checks
 # that `ring` stays out of the workspace's normal dependency graph. Root

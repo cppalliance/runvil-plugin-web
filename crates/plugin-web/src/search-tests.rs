@@ -9,7 +9,7 @@ use runvil_client::WebSearchClient;
 use runvil_plugin_sdk::{ToolError, ToolErrorKind};
 use serde_json::Value;
 
-use super::{MAX_COUNT, MAX_DOMAINS, MAX_QUERY_LEN, MAX_STRING_LEN, WebSearch};
+use super::{MAX_COUNT, MAX_DOMAINS, MAX_QUERY_LEN, MAX_SNIPPETS, MAX_STRING_LEN, WebSearch};
 use crate::mock_brave::{BraveRequest, KEY, MockServer, recording_brave, resources, search, tool};
 
 /// A Brave endpoint that records each request and answers with `results`.
@@ -60,6 +60,12 @@ async fn the_description_and_schema_are_stable_and_faithful() {
                     "minimum": 1,
                     "maximum": MAX_COUNT
                 },
+                "max_snippets": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": MAX_SNIPPETS,
+                    "description": "Maximum extra snippets per result (0..=3). Pass 0 for lightweight title+description discovery. Omit for rank-tiered defaults."
+                },
                 "freshness": {
                     "type": "string",
                     "description": "Freshness filter.",
@@ -106,6 +112,7 @@ async fn brave_receives_the_validated_arguments_as_its_request() {
         serde_json::json!({
             "query": "hi",
             "count": 3,
+            "max_snippets": 3,
             "freshness": "pw",
             "country": "de",
             "search_lang": "en",
@@ -146,6 +153,7 @@ async fn omitted_null_and_empty_options_produce_the_same_brave_request() {
         serde_json::json!({
             "query": "hi",
             "count": null,
+            "max_snippets": null,
             "freshness": null,
             "country": null,
             "search_lang": null,
@@ -192,7 +200,7 @@ async fn results_render_as_trusted_compact_json_with_optional_fields_and_default
             r#"{"query":"rust","results":["#,
             r#"{"title":"Rust","url":"https://www.rust-lang.org/","description":"A language.","#,
             r#""age":"2 days ago","site_name":"Rust project","extra_snippets":["Fast.","Safe."]},"#,
-            r#"{"title":"","url":"https://e.com/","description":"","site_name":"e.com"}"#,
+            r#"{"title":"","url":"https://e.com/","description":""}"#,
             "]}"
         )
     );
@@ -442,4 +450,103 @@ async fn search_omits_pdf_files_preserving_other_hits_in_order() {
     assert_eq!(hits.len(), 2);
     assert_eq!(hits[0]["url"], "https://b.example/pdf-guide");
     assert_eq!(hits[1]["url"], "https://f.example/paper.pdf.html");
+}
+
+#[tokio::test]
+async fn max_snippets_controls_the_wire_flag_and_per_result_snippet_caps() {
+    let candidates: Vec<Value> = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+        .into_iter()
+        .enumerate()
+        .map(|(i, host)| {
+            serde_json::json!({
+                "title": format!("Hit {}", i + 1),
+                "url": format!("https://{host}.example/page"),
+                "description": format!("Distinct description {}.", i + 1),
+                "extra_snippets": ["Alpha detail.", "Beta detail.", "Gamma detail."]
+            })
+        })
+        .collect();
+    let (mock, seen) = brave_answering(Value::Array(candidates)).await;
+
+    let cases = [
+        (
+            serde_json::json!({ "query": "hi" }),
+            Some("true"),
+            [2, 2, 2, 1, 1, 1, 0],
+        ),
+        (
+            serde_json::json!({ "query": "hi", "max_snippets": null }),
+            Some("true"),
+            [2, 2, 2, 1, 1, 1, 0],
+        ),
+        (
+            serde_json::json!({ "query": "hi", "max_snippets": 0 }),
+            None,
+            [0, 0, 0, 0, 0, 0, 0],
+        ),
+        (
+            serde_json::json!({ "query": "hi", "max_snippets": 1 }),
+            Some("true"),
+            [1, 1, 1, 1, 1, 1, 1],
+        ),
+        (
+            serde_json::json!({ "query": "hi", "max_snippets": 2 }),
+            Some("true"),
+            [2, 2, 2, 2, 2, 2, 2],
+        ),
+        (
+            serde_json::json!({ "query": "hi", "max_snippets": 3 }),
+            Some("true"),
+            [3, 3, 3, 3, 3, 3, 3],
+        ),
+    ];
+
+    for (args, expected_flag, expected_counts) in cases {
+        let output = search(&mock.base_url(), args.clone())
+            .await
+            .expect("valid max_snippets search should succeed");
+        let request = seen.try_recv().expect("Brave received the request");
+        assert_eq!(
+            request.params.get("extra_snippets").map(String::as_str),
+            expected_flag,
+            "args={args}"
+        );
+        let parsed: Value = serde_json::from_str(output.text()).expect("JSON output");
+        let hits = parsed["results"].as_array().expect("results");
+        let counts: Vec<usize> = hits
+            .iter()
+            .map(|hit| {
+                hit.get("extra_snippets")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len)
+            })
+            .collect();
+        assert_eq!(counts, expected_counts, "args={args}");
+        for (i, hit) in hits.iter().enumerate() {
+            assert_eq!(
+                hit["description"],
+                format!("Distinct description {}.", i + 1)
+            );
+        }
+    }
+    assert!(seen.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn rejects_invalid_max_snippets() {
+    assert_eq!(
+        refused(serde_json::json!({ "query": "hi", "max_snippets": MAX_SNIPPETS + 1 })).await,
+        "web_search: max_snippets must be between 0 and 3"
+    );
+    for bad in [
+        serde_json::json!(-1),
+        serde_json::json!("2"),
+        serde_json::json!(1.5),
+    ] {
+        assert_eq!(
+            refused(serde_json::json!({ "query": "hi", "max_snippets": bad })).await,
+            "web_search: invalid arguments",
+            "max_snippets={bad}"
+        );
+    }
 }

@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   fmt:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, runvil]
     steps:
       - uses: actions/checkout@v4
 
@@ -20,7 +20,7 @@ jobs:
         run: cargo fmt --all --check
 
   clippy:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, runvil]
     steps:
       - uses: actions/checkout@v4
 
@@ -40,7 +40,14 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+        include:
+          - os: ubuntu-latest
+            runner: [self-hosted, Linux, X64, runvil]
+          - os: windows-latest
+            runner: [self-hosted, Windows, X64, runvil]
+          - os: macos-latest
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
     # The tests start servers and wait on timeouts, so one that hangs
     # fails the job in minutes.
     timeout-minutes: 30
@@ -82,7 +89,7 @@ jobs:
           fi
 
   docs:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, runvil]
     env:
       RUSTDOCFLAGS: -D warnings
     steps:
@@ -97,7 +104,7 @@ jobs:
         run: cargo doc --locked --workspace --no-deps --all-features --document-private-items
 
   supply-chain:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, runvil]
     steps:
       - uses: actions/checkout@v4
 
@@ -143,7 +150,7 @@ jobs:
   # It runs on 24.04: the prebuilt cargo-dylint and dylint-link binaries
   # need glibc 2.38 or later.
   dylint:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, Linux, X64, runvil]
     steps:
       - uses: actions/checkout@v4
 
@@ -164,7 +171,7 @@ jobs:
   # needs: is a static list, so every newly added job must be added to it
   # or that job bypasses this gate.
   ci-green:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, runvil]
     needs: [fmt, clippy, test, docs, supply-chain, dylint]
     if: always()
     steps:

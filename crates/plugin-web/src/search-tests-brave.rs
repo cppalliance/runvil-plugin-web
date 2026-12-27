@@ -5,7 +5,7 @@ use std::sync::mpsc;
 use axum::response::{IntoResponse, Redirect};
 use axum::routing::get;
 use axum::{Json, Router};
-use runvil_client::{DEFAULT_BRAVE_BASE_URL, WebSearchResource};
+use host_client::{DEFAULT_BRAVE_BASE_URL, WebSearchResource};
 use runvil_plugin_sdk::{ToolError, ToolErrorKind};
 use serde_json::json;
 

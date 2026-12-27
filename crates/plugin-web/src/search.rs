@@ -9,7 +9,7 @@
 //! search as a task on the runtime, through [`task::run`], and awaits the
 //! task, which wakes the call when it ends.
 
-use runvil_client::{SearchFailure, SearchRequest, WebSearchClient, WebSearchResource};
+use host_client::{SearchFailure, SearchRequest, WebSearchClient, WebSearchResource};
 use runvil_plugin_sdk::{ToolError, ToolErrorKind, ToolOutput};
 use tokio::runtime::Handle;
 

@@ -12,7 +12,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::Router;
 use axum::routing::get;
-use runvil_client::WebSearchClient;
+use host_client::WebSearchClient;
 use runvil_plugin_sdk::{ToolError, ToolErrorKind, ToolOutput};
 use serde_json::Value;
 

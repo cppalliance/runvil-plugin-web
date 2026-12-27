@@ -20,8 +20,8 @@
 
 use std::sync::Arc;
 
+use host_client::clean_web_url;
 use reqwest::header::CONTENT_TYPE;
-use runvil_client::clean_web_url;
 use runvil_plugin_sdk::{ToolCall, ToolError, ToolErrorKind, ToolOutput};
 use tokio::runtime::Handle;
 use url::Url;

@@ -53,7 +53,7 @@ allow-wildcard-paths = true
 [sources]
 # Only crates.io is an allowed registry. The two git sources are the
 # repository of the Plugin SDK and the C contract under it, and
-# `cppalliance/runvil-core` for `runvil-client`, both pinned by commit in
+# `cppalliance/runvil-core` for `host-client`, both pinned by commit in
 # Cargo.toml.
 unknown-registry = "deny"
 unknown-git = "deny"

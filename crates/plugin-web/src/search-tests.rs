@@ -5,7 +5,7 @@ use std::sync::mpsc;
 
 use axum::Json;
 use axum::response::IntoResponse;
-use runvil_client::WebSearchClient;
+use host_client::WebSearchClient;
 use runvil_plugin_sdk::{ToolError, ToolErrorKind};
 use serde_json::Value;
 
@@ -339,7 +339,7 @@ async fn arguments_are_validated_before_the_entry_is_read() {
     let bad_country = serde_json::json!({ "query": "hi", "country": "USA" });
     let (mock, seen) = brave_answering(serde_json::json!([])).await;
     let valid_res = serde_json::json!({
-        runvil_client::WEB_SEARCH_RESOURCE: {
+        host_client::WEB_SEARCH_RESOURCE: {
             "version": 1,
             "provider": "brave",
             "api_key": "test-key",
@@ -349,7 +349,7 @@ async fn arguments_are_validated_before_the_entry_is_read() {
     })
     .to_string();
     let broken_res = serde_json::json!({
-        runvil_client::WEB_SEARCH_RESOURCE: {
+        host_client::WEB_SEARCH_RESOURCE: {
             "version": 1,
             "provider": "brave",
             "api_key": "test-key",

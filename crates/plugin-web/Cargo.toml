@@ -17,7 +17,7 @@ crate-type = ["cdylib", "rlib"]
 runvil-plugin-sdk.workspace = true
 # The web search client, its `runvil/web-search` resource entry, its
 # request and result types, and `clean_web_url`.
-runvil-client.workspace = true
+host-client.workspace = true
 # The HTTP client every fetch goes through.
 reqwest.workspace = true
 # The runtime that runs every request.

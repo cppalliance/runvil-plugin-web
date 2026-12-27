@@ -11,7 +11,7 @@
 
 use std::error::Error;
 
-use runvil_client::WebSearchClient;
+use host_client::WebSearchClient;
 use runvil_plugin_sdk::{
     BoxFuture, Caller, Pack, PackInfo, Plugin, Refusal, ToolCall, ToolError, ToolErrorKind,
     ToolInfo, ToolOutput,

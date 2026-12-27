@@ -1,6 +1,7 @@
 url: http://localhost:PORT/guide/install/article
 truncated: false
 extraction: raw-html
+title: Installing the Toolchain
 
 Installing the Toolchain
 

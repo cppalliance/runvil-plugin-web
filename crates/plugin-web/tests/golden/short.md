@@ -1,6 +1,7 @@
 url: http://localhost:PORT/status/short
 truncated: false
 extraction: raw-html
+title: Status
 
 Status
 

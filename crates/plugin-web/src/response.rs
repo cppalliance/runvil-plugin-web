@@ -156,6 +156,20 @@ pub(crate) fn decode_body(
     }
 }
 
+/// The markdown and metadata returned by [`extract_html`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExtractedHtml {
+    /// The rendered markdown body.
+    pub(crate) markdown: String,
+    /// Which extraction path produced `markdown`.
+    pub(crate) extraction: Extraction,
+    /// The cleaned single-line page title, when available.
+    pub(crate) title: Option<String>,
+    /// Trimmed character counts `(kept, total)` comparing the Readability
+    /// article against the whole-page rendering, when Readability ran.
+    pub(crate) coverage: Option<(usize, usize)>,
+}
+
 /// Renders an HTML page to markdown, reporting how it was produced.
 ///
 /// When `raw` is true the whole document is rendered by [`whole_page`] and the
@@ -172,18 +186,26 @@ pub(crate) fn decode_body(
 /// `max_chars`. Rendering never fails: the worst case is an empty string when
 /// even the whole-page rendering produces no text.
 ///
-/// Each relative link and image source in what is rendered is made absolute
-/// against `base_url`, the URL the page was served from, as [`absolutize`]
-/// says, so a model can fetch what the markdown links to. On the readability
-/// path this happens after `readabilityrs` has picked each image's source,
-/// which may come from `data-src` or `srcset` rather than `src`.
+/// When `strip_links` is true, [`unwrap_anchors`] removes `<a>` wrappers on
+/// the DOM tree before rendering and before measuring character counts or
+/// truncation, leaving anchor text and nested inline elements in place while
+/// keeping `<img src>` resolution active.
+///
+/// When `strip_links` is false, each relative link and image source in what is
+/// rendered is made absolute against `base_url`, the URL the page was served
+/// from, as [`absolutize`] says, so a model can fetch what the markdown links
+/// to. On the readability path this happens after `readabilityrs` has picked
+/// each image's source, which may come from `data-src` or `srcset` rather than
+/// `src`.
 pub(crate) fn extract_html(
     html: &str,
     base_url: Option<&Url>,
     raw: bool,
     max_chars: usize,
-) -> (String, Extraction) {
+    strip_links: bool,
+) -> ExtractedHtml {
     let document = parse(html);
+    let page_title = document.as_ref().and_then(document_title);
     // Readability strips class names, so remove wiki controls before extraction.
     let cleaned = document
         .as_ref()
@@ -200,13 +222,18 @@ pub(crate) fn extract_html(
         .and_then(|(document, page_url)| LinkBase::of(document, page_url));
     let render_whole_page = |document: Option<Handle>| {
         let html = document
-            .and_then(|document| render_input(document, base.as_ref(), html.len()))
+            .and_then(|document| render_input(document, base.as_ref(), html.len(), strip_links))
             .unwrap_or_else(|| html.to_owned());
         whole_page(&html)
     };
 
     if raw {
-        return (render_whole_page(document), Extraction::RawHtml);
+        return ExtractedHtml {
+            markdown: render_whole_page(document),
+            extraction: Extraction::RawHtml,
+            title: page_title,
+            coverage: None,
+        };
     }
 
     let options = ReadabilityOptions::default();
@@ -218,22 +245,34 @@ pub(crate) fn extract_html(
 
     // An explicit article boundary preserves lists that Readability scores as navigation.
     if let Some(root) = document.as_ref().and_then(wiki_article)
-        && let Some(content) = render_input(root, base.as_ref(), html.len())
+        && let Some(content) = render_input(root, base.as_ref(), html.len(), strip_links)
     {
         let article = compact_tables(html_to_markdown(&content, &markdown_options));
         if !article.trim().is_empty() {
-            return (article, Extraction::MediaWiki);
+            return ExtractedHtml {
+                markdown: article,
+                extraction: Extraction::MediaWiki,
+                title: page_title,
+                coverage: None,
+            };
         }
     }
 
     // What `output_markdown` does inside `readabilityrs`, with the links
     // resolved between picking the image sources and rendering.
-    let article_markdown = Readability::new(html, base_url.map(Url::as_str), Some(options))
+    let parsed = Readability::new(html, base_url.map(Url::as_str), Some(options))
         .ok()
-        .and_then(Readability::parse)
+        .and_then(Readability::parse);
+    let article_title = parsed
+        .as_ref()
+        .and_then(|article| article.title.as_deref())
+        .and_then(clean_title)
+        .or(page_title);
+    let article_markdown = parsed
         .and_then(|article| {
             let content = standardize_all(&article.content?, article.title.as_deref());
-            let content = render_input(parse(&content)?, base.as_ref(), content.len())?;
+            let content =
+                render_input(parse(&content)?, base.as_ref(), content.len(), strip_links)?;
             Some(compact_tables(html_to_markdown(
                 &content,
                 &markdown_options,
@@ -242,21 +281,30 @@ pub(crate) fn extract_html(
         .unwrap_or_default();
 
     let article_chars = article_markdown.trim().chars().count();
-    if article_chars >= SHORT_ARTICLE_CHARS {
-        return (article_markdown, Extraction::Readability);
-    }
     let page_markdown = render_whole_page(document);
     let page_chars = page_markdown.trim().chars().count();
-    if article_chars >= MIN_ARTICLE_CHARS && article_chars * MIN_ARTICLE_SHARE >= page_chars {
-        return (article_markdown, Extraction::Readability);
-    }
     // The fetch cuts the markdown as it is, untrimmed, so the fit is
     // checked the same way.
     let (_, page_is_cut) = truncate_to_chars(&page_markdown, max_chars);
-    if page_chars == 0 || (article_chars > 0 && page_is_cut) {
-        return (article_markdown, Extraction::Readability);
+    let keep_article = article_chars >= SHORT_ARTICLE_CHARS
+        || (article_chars >= MIN_ARTICLE_CHARS && article_chars * MIN_ARTICLE_SHARE >= page_chars)
+        || page_chars == 0
+        || (article_chars > 0 && page_is_cut);
+    if keep_article {
+        ExtractedHtml {
+            markdown: article_markdown,
+            extraction: Extraction::Readability,
+            title: article_title,
+            coverage: Some((article_chars, page_chars)),
+        }
+    } else {
+        ExtractedHtml {
+            markdown: page_markdown,
+            extraction: Extraction::RawHtml,
+            title: article_title,
+            coverage: None,
+        }
     }
-    (page_markdown, Extraction::RawHtml)
 }
 
 /// Remove the article renderer’s alignment padding before measuring and
@@ -314,8 +362,14 @@ fn whole_page(html: &str) -> String {
 /// Markdown converters can pass disclosure widgets through verbatim and
 /// drop row labels in mixed header/data rows. Represent those as ordinary
 /// blocks and cells before either converter sees the tree. Leave column
-/// headers in all-header rows alone.
-fn render_input(document: Handle, base: Option<&LinkBase>, budget: usize) -> Option<String> {
+/// headers in all-header rows alone. When `strip_links` is true, unwrap `<a>`
+/// elements before link resolution and serialization.
+fn render_input(
+    document: Handle,
+    base: Option<&LinkBase>,
+    budget: usize,
+    strip_links: bool,
+) -> Option<String> {
     let mut stack = vec![Rc::clone(&document)];
     while let Some(node) = stack.pop() {
         let mut children = node.children.borrow_mut();
@@ -345,10 +399,83 @@ fn render_input(document: Handle, base: Option<&LinkBase>, budget: usize) -> Opt
             stack.push(Rc::clone(child));
         }
     }
+    if strip_links {
+        unwrap_anchors(&document);
+    }
     match base {
-        Some(base) => absolutize(document, base, budget),
+        Some(base) => absolutize(document, base, budget, strip_links),
         None => serialize_tree(document),
     }
+}
+
+/// Whether `node` is an `<a>` element.
+fn is_anchor(node: &Handle) -> bool {
+    matches!(&node.data, NodeData::Element { name, .. } if &*name.local == "a")
+}
+
+/// Unwraps every descendant `<a>` element under `root` in document order,
+/// lifting its children into its parent and updating their weak parent
+/// pointers so `rcdom` stays well-formed for serialization. Uses an explicit
+/// post-order stack so deeply nested trees cannot overflow the thread stack.
+fn unwrap_anchors(root: &Handle) {
+    let mut stack = vec![(Rc::clone(root), false)];
+    while let Some((node, visited)) = stack.pop() {
+        if !visited {
+            stack.push((Rc::clone(&node), true));
+            let children = node.children.borrow();
+            for child in children.iter().rev() {
+                stack.push((Rc::clone(child), false));
+            }
+            continue;
+        }
+        if !node.children.borrow().iter().any(is_anchor) {
+            continue;
+        }
+        let parent = Rc::downgrade(&node);
+        let mut children = node.children.borrow_mut();
+        let old = std::mem::take(&mut *children);
+        children.reserve(old.len());
+        for child in old {
+            if is_anchor(&child) {
+                for grand in child.children.borrow_mut().drain(..) {
+                    grand.parent.set(Some(parent.clone()));
+                    children.push(grand);
+                }
+            } else {
+                children.push(child);
+            }
+        }
+    }
+}
+
+/// Collapses whitespace runs so a page title fits on one header line.
+fn clean_title(raw: &str) -> Option<String> {
+    let mut words = raw.split_whitespace();
+    let first = words.next()?;
+    let mut title = String::from(first);
+    for word in words {
+        title.push(' ');
+        title.push_str(word);
+    }
+    Some(title)
+}
+
+/// Extracts the cleaned text of the first `<title>` element in `<head>`.
+fn document_title(document: &Handle) -> Option<String> {
+    let head = descendants(document).find(
+        |node| matches!(&node.data, NodeData::Element { name, .. } if &*name.local == "head"),
+    )?;
+    let title = head.children.borrow().iter().find_map(|child| {
+        matches!(&child.data, NodeData::Element { name, .. } if &*name.local == "title")
+            .then(|| Rc::clone(child))
+    })?;
+    let mut text = String::new();
+    for node in descendants(&title) {
+        if let NodeData::Text { contents } = &node.data {
+            text.push_str(&contents.borrow());
+        }
+    }
+    clean_title(&text)
 }
 
 /// Only match the article under the main MediaWiki content area.
@@ -454,9 +581,10 @@ impl LinkBase {
     }
 }
 
-/// Serializes `document` with every relative `href` of an `a` and `src` of an
-/// `img` resolved against `base` to an absolute `http` or `https` URL, or
-/// returns `None` when the tree does not serialize to text.
+/// Serializes `document` with every relative `href` of an `a` (unless
+/// `strip_links` is true) and `src` of an `img` resolved against `base` to an
+/// absolute `http` or `https` URL, or returns `None` when the tree does not
+/// serialize to text.
 ///
 /// A reference that is already absolute, such as a `mailto:` link, is left as
 /// written, as is one that does not resolve to `http` or `https`, or that
@@ -471,13 +599,18 @@ impl LinkBase {
 /// built. When the budget runs out, the walk stops and the rest stay as
 /// written, so the result is at most about twice the size of the HTML, and
 /// resolving costs about as much as one more pass over it.
-fn absolutize(document: Handle, base: &LinkBase, mut budget: usize) -> Option<String> {
+fn absolutize(
+    document: Handle,
+    base: &LinkBase,
+    mut budget: usize,
+    strip_links: bool,
+) -> Option<String> {
     'walk: for node in descendants(&document) {
         let NodeData::Element { name, attrs, .. } = &node.data else {
             continue;
         };
         let target = match &*name.local {
-            "a" => "href",
+            "a" if !strip_links => "href",
             "img" => "src",
             _ => continue,
         };
@@ -636,12 +769,25 @@ mod tests {
 
     use url::Url;
 
-    use super::{Extraction, LinkBase, absolutize, parse};
+    use super::{
+        ExtractedHtml, Extraction, LinkBase, absolutize, document_title, parse, unwrap_anchors,
+    };
     use crate::url_policy::MAX_URL_CHARS;
 
-    /// [`super::extract_html`] with no cap on the length of the result.
+    /// [`super::extract_html`] with no cap on the length of the result and links kept.
     fn extract_html(html: &str, base_url: Option<&Url>, raw: bool) -> (String, Extraction) {
-        super::extract_html(html, base_url, raw, usize::MAX)
+        let extracted = super::extract_html(html, base_url, raw, usize::MAX, false);
+        (extracted.markdown, extracted.extraction)
+    }
+
+    /// [`super::extract_html`] returning the full [`ExtractedHtml`] result.
+    fn extract_full(
+        html: &str,
+        base_url: Option<&Url>,
+        raw: bool,
+        strip_links: bool,
+    ) -> ExtractedHtml {
+        super::extract_html(html, base_url, raw, usize::MAX, strip_links)
     }
 
     /// Parses `s` into a [`Url`], panicking with context on failure.
@@ -654,7 +800,7 @@ mod tests {
     fn absolutize_page(html: &str, page_url: &str) -> String {
         let document = parse(html).expect("the page parses");
         let base = LinkBase::of(&document, &url(page_url)).expect("the base is short enough");
-        absolutize(document, &base, html.len()).expect("the page serializes")
+        absolutize(document, &base, html.len(), false).expect("the page serializes")
     }
 
     /// A page whose article readability keeps, with `links` as its last
@@ -1073,10 +1219,16 @@ mod tests {
         let (page, _mode) = extract_html(&html, None, true);
         let page_chars = page.chars().count();
 
-        let (fits, mode) = super::extract_html(&html, None, false, page_chars);
+        let (fits, mode) = {
+            let e = super::extract_html(&html, None, false, page_chars, false);
+            (e.markdown, e.extraction)
+        };
         assert_eq!(mode, Extraction::RawHtml, "got: {fits}");
 
-        let (markdown, mode) = super::extract_html(&html, None, false, page_chars - 1);
+        let (markdown, mode) = {
+            let e = super::extract_html(&html, None, false, page_chars - 1, false);
+            (e.markdown, e.extraction)
+        };
         assert_eq!(mode, Extraction::Readability, "got: {markdown}");
         assert!(!markdown.contains("Story number"), "got: {markdown}");
     }
@@ -1097,10 +1249,16 @@ mod tests {
             "got: {page:?}"
         );
 
-        let (fits, mode) = super::extract_html(&html, None, false, page_chars);
+        let (fits, mode) = {
+            let e = super::extract_html(&html, None, false, page_chars, false);
+            (e.markdown, e.extraction)
+        };
         assert_eq!(mode, Extraction::RawHtml, "got: {fits}");
 
-        let (markdown, mode) = super::extract_html(&html, None, false, page_chars - 1);
+        let (markdown, mode) = {
+            let e = super::extract_html(&html, None, false, page_chars - 1, false);
+            (e.markdown, e.extraction)
+        };
         assert_eq!(mode, Extraction::Readability, "got: {markdown}");
     }
 
@@ -1111,7 +1269,10 @@ mod tests {
         let (page, _mode) = extract_html(&html, None, true);
         assert!(!page.trim().is_empty(), "got: {page}");
 
-        let (markdown, mode) = super::extract_html(&html, None, false, 1);
+        let (markdown, mode) = {
+            let e = super::extract_html(&html, None, false, 1, false);
+            (e.markdown, e.extraction)
+        };
 
         assert_eq!(mode, Extraction::RawHtml, "got: {markdown}");
         assert_eq!(markdown, page);
@@ -1184,5 +1345,228 @@ mod tests {
             assert!(!text.contains("EDITME") && !text.contains("NAVIGATION"));
             assert!(text.contains("History") && text.contains("https://example.org/"));
         }
+    }
+
+    #[test]
+    fn strip_links_unwraps_article_links_and_keeps_inline_formatting_and_images() {
+        let html = article(
+            r#"Read <a href="/docs"><strong>Revenue</strong> was <em>$12B</em></a>, \
+               check <a href="https://other.example/x"><code>cli</code></a>, \
+               bare <a href="https://bare.example/path">https://bare.example/path</a>, \
+               empty <a href="/empty"></a>, and \
+               <a href="/full"><img alt="Chart" src="/chart.png"></a>."#,
+        );
+        let result = extract_full(
+            &html,
+            Some(&url("https://example.com/news/post")),
+            false,
+            true,
+        );
+        assert_eq!(result.extraction, Extraction::Readability);
+        assert!(
+            result.markdown.contains("**Revenue** was *$12B*"),
+            "got: {}",
+            result.markdown
+        );
+        assert!(
+            result.markdown.contains("`cli`"),
+            "got: {}",
+            result.markdown
+        );
+        assert!(
+            result.markdown.contains("https://bare.example/path"),
+            "got: {}",
+            result.markdown
+        );
+        assert!(
+            result
+                .markdown
+                .contains("![Chart](https://example.com/chart.png)"),
+            "got: {}",
+            result.markdown
+        );
+        for unwanted in [
+            "(https://example.com/docs)",
+            "(https://other.example/x)",
+            "(https://bare.example/path)",
+            "(https://example.com/empty)",
+            "(https://example.com/full)",
+            "[]()",
+        ] {
+            assert!(
+                !result.markdown.contains(unwanted),
+                "unexpected {unwanted} in: {}",
+                result.markdown
+            );
+        }
+    }
+
+    #[test]
+    fn strip_links_unwraps_raw_navigation_and_list_links() {
+        let html = r#"<nav><a href="/home">Home</a></nav><ul><li><a href="/one">One</a></li><li><a href="/two">Two</a></li></ul>"#;
+        let result = extract_full(html, Some(&url("https://example.com/")), true, true);
+        assert_eq!(result.extraction, Extraction::RawHtml);
+        assert!(result.markdown.contains("Home"), "got: {}", result.markdown);
+        assert!(
+            result.markdown.contains("One") && result.markdown.contains("Two"),
+            "got: {}",
+            result.markdown
+        );
+        assert!(
+            !result.markdown.contains("https://example.com/"),
+            "got: {}",
+            result.markdown
+        );
+    }
+
+    #[test]
+    fn strip_links_unwraps_mediawiki_links_and_infobox_tables() {
+        let html = r#"<div id="mw-content-text"><div class="mw-parser-output">
+            <table class="infobox"><tr><th colspan="2">Company</th></tr>
+            <tr><th scope="row">Founder</th><td><a href="/wiki/Alice">Alice</a></td></tr>
+            <tr><th scope="row">Site</th><td><a href="https://corp.example/">corp.example</a></td></tr></table>
+            <p>Founded by <a href="/wiki/Alice">Alice</a> in <a href="/wiki/1999">1999</a>.</p>
+            <ol><li><a href="https://ref.example/1">Primary source</a></li></ol></div></div>"#;
+        let result = extract_full(
+            html,
+            Some(&url("https://en.example.org/wiki/X")),
+            false,
+            true,
+        );
+        assert_eq!(result.extraction, Extraction::MediaWiki);
+        for kept in [
+            "Company",
+            "Founder",
+            "Alice",
+            "corp.example",
+            "1999",
+            "Primary source",
+        ] {
+            assert!(
+                result.markdown.contains(kept),
+                "missing {kept} in: {}",
+                result.markdown
+            );
+        }
+        for dropped in [
+            "en.example.org/wiki/",
+            "https://corp.example/",
+            "https://ref.example/1",
+        ] {
+            assert!(
+                !result.markdown.contains(dropped),
+                "unexpected {dropped} in: {}",
+                result.markdown
+            );
+        }
+    }
+
+    #[test]
+    fn strip_links_keeps_literal_markdown_inside_code_blocks() {
+        let html = r"<pre><code>[keep](https://example.com)</code></pre>";
+        let result = extract_full(html, Some(&url("https://example.com/")), true, true);
+        assert!(
+            result.markdown.contains("[keep](https://example.com)"),
+            "got: {}",
+            result.markdown
+        );
+    }
+
+    #[test]
+    fn absolutize_skips_anchor_href_when_strip_links_is_true() {
+        let html = r#"<p><a href="/docs">Docs</a><img src="/pic.png" alt="pic"></p>"#;
+        let document = parse(html).expect("the page parses");
+        let base = LinkBase::of(&document, &url("https://example.com/a/")).expect("valid base");
+        let out = absolutize(document, &base, html.len(), true).expect("serializes");
+        assert!(out.contains(r#"href="/docs""#), "got: {out}");
+        assert!(
+            out.contains(r#"src="https://example.com/pic.png""#),
+            "got: {out}"
+        );
+    }
+
+    #[test]
+    fn unwrap_anchors_handles_deeply_nested_trees_and_updates_parent_pointers() {
+        use std::rc::Rc;
+
+        use markup5ever_rcdom::{Node, NodeData};
+
+        let make_el = |tag: &str| {
+            Node::new(NodeData::Element {
+                name: html5ever::QualName::new(
+                    None,
+                    html5ever::ns!(html),
+                    html5ever::LocalName::from(tag),
+                ),
+                attrs: std::cell::RefCell::default(),
+                template_contents: std::cell::RefCell::default(),
+                mathml_annotation_xml_integration_point: false,
+            })
+        };
+        let root = make_el("div");
+        let mut current = Rc::clone(&root);
+        for _ in 0..3_000 {
+            let next = make_el("div");
+            next.parent.set(Some(Rc::downgrade(&current)));
+            current.children.borrow_mut().push(Rc::clone(&next));
+            current = next;
+        }
+        let anchor = make_el("a");
+        let leaf = make_el("span");
+        anchor.parent.set(Some(Rc::downgrade(&current)));
+        leaf.parent.set(Some(Rc::downgrade(&anchor)));
+        anchor.children.borrow_mut().push(Rc::clone(&leaf));
+        current.children.borrow_mut().push(anchor);
+
+        unwrap_anchors(&root);
+
+        let lifted = Rc::clone(&current.children.borrow()[0]);
+        assert!(Rc::ptr_eq(&lifted, &leaf));
+        let new_parent = lifted
+            .parent
+            .take()
+            .and_then(|weak| weak.upgrade())
+            .expect("lifted child keeps a live parent pointer");
+        assert!(Rc::ptr_eq(&new_parent, &current));
+    }
+
+    #[test]
+    fn extract_html_reports_title_and_coverage_even_above_short_threshold() {
+        let prose =
+            "<p>This paragraph is long enough for readability to retain the article body.</p>"
+                .repeat(60);
+        let mut nav = String::new();
+        for i in 0..30 {
+            write!(
+                nav,
+                r#"<li><a href="/nav/{i}">Sidebar item number {i}</a></li>"#
+            )
+            .expect("writing to a String cannot fail");
+        }
+        let html = format!(
+            "<html><head><title>  Quarterly\n  Report  </title></head>\
+             <body><nav><ul>{nav}</ul></nav><article><h1>Quarterly Report</h1>{prose}</article></body></html>"
+        );
+        let extracted = extract_full(
+            &html,
+            Some(&url("https://example.com/report")),
+            false,
+            false,
+        );
+        assert_eq!(extracted.extraction, Extraction::Readability);
+        assert_eq!(extracted.title.as_deref(), Some("Quarterly Report"));
+        let (kept, total) = extracted
+            .coverage
+            .expect("readability reports character coverage");
+        assert!(kept >= 3_000 && kept < total, "kept {kept}, total {total}");
+    }
+
+    #[test]
+    fn document_title_ignores_svg_title_and_blank_head_title() {
+        let blank = parse("<html><head><title>  \n\t </title></head><body><svg><title>Icon</title></svg></body></html>")
+            .expect("parses");
+        assert_eq!(document_title(&blank), None);
+        let profile = parse(PROFILE).expect("parses");
+        assert_eq!(document_title(&profile).as_deref(), Some("Jane Doe"));
     }
 }

@@ -162,7 +162,7 @@ impl FetchClient {
     /// request, the body read, and the extraction a call spawns as one task.
     /// The task hands the rendering of an HTML page to a blocking thread and
     /// awaits it there.
-    async fn fetch(self, url: Url, max_chars: usize, raw: bool) -> CallResult {
+    async fn fetch(self, url: Url, max_chars: usize, raw: bool, strip_links: bool) -> CallResult {
         let (response, final_url) = match self.request(url).await {
             Ok(pair) => pair,
             Err(result) => return result,
@@ -202,7 +202,7 @@ impl FetchClient {
             .map(|name| name.as_str().to_owned());
 
         let max_bytes = self.config.max_bytes();
-        let (decoded, extraction, size_truncated) = match route {
+        let (decoded, extraction, title, coverage, size_truncated) = match route {
             Route::Html => {
                 let body = match read_body_capped(response, final_url.as_str(), max_bytes).await {
                     Ok(b) => b,
@@ -214,12 +214,18 @@ impl FetchClient {
                 };
                 let base_url = final_url.clone();
                 let rendering = on_blocking_thread(move || {
-                    extract_html(&decoded, Some(&base_url), raw, max_chars)
+                    extract_html(&decoded, Some(&base_url), raw, max_chars, strip_links)
                 });
-                let Some((markdown, extraction)) = rendering.await else {
+                let Some(extracted) = rendering.await else {
                     return Err(did_not_finish());
                 };
-                (markdown, extraction, false)
+                (
+                    extracted.markdown,
+                    extracted.extraction,
+                    extracted.title,
+                    extracted.coverage,
+                    false,
+                )
             }
             Route::Plain { structured: true } => {
                 let body = match read_body_capped(response, final_url.as_str(), max_bytes).await {
@@ -230,7 +236,7 @@ impl FetchClient {
                     Ok(d) => d,
                     Err(e) => return soft_or_hard(&e),
                 };
-                (decoded, Extraction::Plain, false)
+                (decoded, Extraction::Plain, None, None, false)
             }
             Route::Plain { structured: false } => {
                 let (body, size_truncated) = match read_body_truncating(response, max_bytes).await {
@@ -241,25 +247,54 @@ impl FetchClient {
                     Ok(d) => d,
                     Err(e) => return soft_or_hard(&e),
                 };
-                (decoded, Extraction::Plain, size_truncated)
+                (decoded, Extraction::Plain, None, None, size_truncated)
             }
         };
 
         let (text, char_truncated) = truncate_to_chars(&decoded, max_chars);
         let truncated = size_truncated || char_truncated;
-
-        let output = format!(
-            "url: {final_url}\ntruncated: {truncated}\nextraction: {}\n\n{text}",
-            extraction.label()
-        );
-        if output.len() > runvil_plugin_sdk::sys::RV_MAX_RESULT {
-            return Err(ToolError::new(
-                ToolErrorKind::Other,
-                "web_fetch: rendered page exceeds the Plugin result limit",
-            ));
-        }
-        Ok(ToolOutput::trusted(output))
+        format_fetch_output(
+            &final_url,
+            truncated,
+            extraction,
+            title.as_deref(),
+            coverage,
+            text,
+        )
     }
+}
+
+/// Formats the provenance header and body, enforcing `RV_MAX_RESULT`.
+///
+/// # Errors
+/// Returns a [`ToolError`] when the rendered response exceeds `RV_MAX_RESULT`.
+fn format_fetch_output(
+    final_url: &Url,
+    truncated: bool,
+    extraction: Extraction,
+    title: Option<&str>,
+    coverage: Option<(usize, usize)>,
+    text: &str,
+) -> CallResult {
+    let extraction_line = match (extraction, coverage) {
+        (Extraction::Readability, Some((kept, total))) if kept < total => {
+            format!("readability, {kept} of {total} characters; set raw for the whole page")
+        }
+        _ => extraction.label().to_owned(),
+    };
+    let title_line = title
+        .map(|value| format!("\ntitle: {value}"))
+        .unwrap_or_default();
+    let output = format!(
+        "url: {final_url}\ntruncated: {truncated}\nextraction: {extraction_line}{title_line}\n\n{text}"
+    );
+    if output.len() > runvil_plugin_sdk::sys::RV_MAX_RESULT {
+        return Err(ToolError::new(
+            ToolErrorKind::Other,
+            "web_fetch: rendered page exceeds the Plugin result limit",
+        ));
+    }
+    Ok(ToolOutput::trusted(output))
 }
 
 /// A tool that fetches a web page and returns its main content as markdown.
@@ -375,7 +410,11 @@ impl WebFetch {
                 },
                 "raw": {
                     "type": "boolean",
-                    "description": "Skip article extraction and render the whole HTML document. Use for a page that is mostly a table or list, where extraction would discard the content. Ignored for non-HTML responses. Defaults to false."
+                    "description": "Skip article extraction and render the whole HTML document. Use for non-article pages (such as profiles, directories, tables, or lists) or when a readability extraction kept less of the page than needed. Ignored for non-HTML responses. Defaults to false."
+                },
+                "strip_links": {
+                    "type": "boolean",
+                    "description": "Unwrap hyperlinks inside HTML pages so anchor text stays as plain text without target URLs. Keeps the top-level url: provenance header intact. Ignored for non-HTML responses. Defaults to false."
                 }
             },
             "required": ["url"]
@@ -448,6 +487,7 @@ impl WebFetch {
         let max_chars = parse_max_chars(&args, self.client.config.max_chars())?;
 
         let raw = parse_raw(&args)?;
+        let strip_links = parse_strip_links(&args)?;
 
         let url = match check_url(url, &self.client.config) {
             Ok(u) => u,
@@ -456,7 +496,7 @@ impl WebFetch {
 
         // The task is all the call awaits, so the call is parked until the
         // task ends, which wakes it.
-        let fetch = self.client.clone().fetch(url, max_chars, raw);
+        let fetch = self.client.clone().fetch(url, max_chars, raw, strip_links);
         match task::run(&self.runtime, fetch).await {
             Some(result) => result,
             None => Err(did_not_finish()),
@@ -508,6 +548,24 @@ fn parse_raw(args: &serde_json::Value) -> Result<bool, ToolError> {
             ToolError::new(
                 ToolErrorKind::InvalidArguments,
                 "web_fetch: raw must be a boolean",
+            )
+        }),
+    }
+}
+
+/// Parses the optional `strip_links` argument, defaulting to `false`.
+///
+/// # Errors
+/// Returns an invalid-arguments [`ToolError`] if `strip_links` is present and is
+/// neither null nor a boolean.
+fn parse_strip_links(args: &serde_json::Value) -> Result<bool, ToolError> {
+    match args.get("strip_links") {
+        None => Ok(false),
+        Some(value) if value.is_null() => Ok(false),
+        Some(value) => value.as_bool().ok_or_else(|| {
+            ToolError::new(
+                ToolErrorKind::InvalidArguments,
+                "web_fetch: strip_links must be a boolean",
             )
         }),
     }

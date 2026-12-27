@@ -26,26 +26,34 @@
 //! # The fetch tool
 //!
 //! A call names a `url`. It may also name `max_chars`, the most
-//! characters of text to answer, and `raw`, which skips article
-//! extraction. The tool sends one GET request and chooses how to render
-//! the response from its `Content-Type`. For an HTML page, it extracts
-//! the main article with `readabilityrs` and renders it to markdown.
-//! When the call asks for `raw`, `htmd` converts the whole page to
-//! markdown. It also does so in place of the article when the article is
-//! empty, and when it is too small a part of the page and the whole page
-//! fits in `max_chars`. Any other text body, such as JSON, XML, or plain
-//! text, is decoded and returned verbatim. The tool refuses every other type, and a response that
-//! declares none.
+//! characters of text to answer; `raw`, which skips article
+//! extraction; and `strip_links`, which unwraps HTML `<a>` elements
+//! before rendering and truncation so anchor text stays as plain text
+//! while images and the `url:` header remain intact. The tool sends one
+//! GET request and chooses how to render the response from its
+//! `Content-Type`. For an HTML page, it extracts the main article with
+//! `readabilityrs` and renders it to markdown. When the call asks for
+//! `raw`, `htmd` converts the whole page to markdown. It also does so
+//! in place of the article when the article is empty, and when it is
+//! too small a part of the page and the whole page fits in `max_chars`.
+//! Any other text body, such as JSON, XML, or plain text, is decoded
+//! and returned verbatim. Non-HTML responses ignore `raw` and
+//! `strip_links`. The tool refuses every other type, and a response
+//! that declares none.
 //!
-//! The answer is trusted output: three header lines, then a blank line,
+//! The answer is trusted output: header lines, then a blank line,
 //! then the text. The header lines are `url:`, the final URL after
 //! redirects cleaned by [`runvil_client::clean_web_url`] (which removes
 //! `#fragment`, default `http:80` and `https:443` ports, and tracking
 //! query parameters while keeping other query parameters); `truncated:`;
-//! and `extraction:`, how the text was made. The outbound `GET` sends
-//! the caller's query string unchanged, and relative links in HTML
-//! resolve against the cleaned final URL. The text is cut at 40,000
-//! characters, or at `max_chars` when the call names fewer.
+//! `extraction:`, how the text was made (adding
+//! `, <kept> of <total> characters; set raw for the whole page` when
+//! `readability` kept fewer characters than the whole-page rendering);
+//! and, when an HTML page has a nonempty title, `title:`. The outbound
+//! `GET` sends the caller's query string unchanged, and relative links
+//! in HTML resolve against the cleaned final URL unless `strip_links`
+//! drops hyperlinks. The text is cut at 40,000 characters, or at
+//! `max_chars` when the call names fewer.
 //!
 //! A call fails as invalid arguments when its arguments do not match the
 //! tool's parameters, and when the fetch policy can never fetch its URL:

@@ -2,8 +2,8 @@
 
 With `uses: [web]`, call `web.fetch_to_store(path, url)` from Lua.
 It writes the complete extracted Markdown or plain text to the run store.
-The receipt contains the path, final URL, extraction mode, character count
-and byte count. Only the receipt needs to reach the model.
+The receipt contains the path, final URL, extraction mode, character count,
+byte count, and page title when present. Only the receipt needs to reach the model.
 
 ```lua
 local saved, problem = web.fetch_to_store("article.md", args.url)

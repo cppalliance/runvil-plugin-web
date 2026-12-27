@@ -1,6 +1,7 @@
 url: http://localhost:PORT/guide/install/article
 truncated: false
-extraction: readability
+extraction: readability, 1744 of 2049 characters; set raw for the whole page
+title: Installing the Toolchain
 
 This guide walks through installing the toolchain on a fresh machine, from the package manager to the first build. Each step names the command to run and what it should print, so a reader can tell at once whether it worked.
 

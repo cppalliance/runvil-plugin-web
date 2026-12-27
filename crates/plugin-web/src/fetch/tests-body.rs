@@ -445,3 +445,194 @@ async fn plain_text_over_cap_is_truncated_not_refused() {
     assert!(header.contains("extraction: plain"), "got: {header}");
     assert_eq!(body.len(), 4096, "got {} bytes", body.len());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn strip_links_reclaims_trailing_prose_and_preserves_provenance_headers() {
+    let mut items = String::new();
+    for i in 0..60 {
+        write!(
+            items,
+            r#"<p>Entry {i} references <a href="/documentation/section/reference/item-{i}/details">item {i}</a>.</p>"#
+        )
+        .expect("writing to a String cannot fail");
+    }
+    let html = format!(
+        "<html><head><title>Link Heavy</title></head><body><article><h1>Link Heavy</h1>{items}\
+         <p>TRAILING SENTINEL PROSE</p></article></body></html>"
+    );
+    let app = Router::new().route(
+        "/links",
+        get(move || {
+            let body = html.clone();
+            async move { Html(body) }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("binds");
+    let port = listener.local_addr().expect("addr").port();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serves");
+    });
+
+    let tool = loopback_tool(port);
+    let url = format!("http://localhost:{port}/links");
+    let limit = 2_000usize;
+    let kept = tool
+        .call(serde_json::json!({ "url": url, "max_chars": limit, "strip_links": false }))
+        .await
+        .expect("fetch with links succeeds")
+        .text()
+        .to_owned();
+    let stripped = tool
+        .call(serde_json::json!({ "url": url, "max_chars": limit, "strip_links": true }))
+        .await
+        .expect("fetch without links succeeds")
+        .text()
+        .to_owned();
+
+    let (kept_header, kept_body) = split_header(&kept);
+    let (stripped_header, stripped_body) = split_header(&stripped);
+    assert!(
+        stripped_header.starts_with(&format!("url: {url}\n")),
+        "got: {stripped_header}"
+    );
+    assert!(
+        stripped_header.contains("truncated: false")
+            && stripped_header.contains("extraction: readability")
+            && stripped_header.contains("title: Link Heavy"),
+        "got: {stripped_header}"
+    );
+    assert!(
+        kept_header.contains("truncated: true") && !kept_body.contains("TRAILING SENTINEL PROSE"),
+        "expected link-heavy fetch to truncate before sentinel: {kept_header}\n{kept_body}"
+    );
+    assert!(
+        stripped_body.contains("TRAILING SENTINEL PROSE")
+            && !stripped_body.contains("(http://localhost:"),
+        "got: {stripped_body}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn strip_links_unwraps_mediawiki_and_leaves_plain_and_json_untouched() {
+    let wiki = r#"<html><head><title>Wiki Page</title></head><body>
+        <div id="mw-content-text"><div class="mw-parser-output">
+        <p>See <a href="/wiki/Target">Target topic</a> and <a href="https://ext.example/">External</a>.</p>
+        </div></div></body></html>"#;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("binds");
+    let port = listener.local_addr().expect("addr").port();
+    let app = Router::new()
+        .route("/wiki", get(move || async move { Html(wiki) }))
+        .route("/json", get(json_route))
+        .route(
+            "/plain",
+            get(|| async { "plain [link](https://example.com)" }),
+        );
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serves");
+    });
+
+    let tool = loopback_tool(port);
+    let wiki_out = tool
+        .call(serde_json::json!({
+            "url": format!("http://localhost:{port}/wiki"),
+            "strip_links": true
+        }))
+        .await
+        .expect("wiki fetch succeeds")
+        .text()
+        .to_owned();
+    let (wiki_header, wiki_body) = split_header(&wiki_out);
+    assert!(
+        wiki_header.contains("extraction: mediawiki") && wiki_header.contains("title: Wiki Page"),
+        "got: {wiki_header}"
+    );
+    assert!(
+        wiki_body.contains("Target topic")
+            && wiki_body.contains("External")
+            && !wiki_body.contains("http://localhost:")
+            && !wiki_body.contains("https://ext.example/"),
+        "got: {wiki_body}"
+    );
+
+    let json_out = tool
+        .call(serde_json::json!({
+            "url": format!("http://localhost:{port}/json"),
+            "strip_links": true
+        }))
+        .await
+        .expect("json fetch succeeds")
+        .text()
+        .to_owned();
+    let (json_header, json_body) = split_header(&json_out);
+    assert!(
+        json_header.contains("extraction: plain") && !json_header.contains("title:"),
+        "got: {json_header}"
+    );
+    assert_eq!(json_body, JSON_BODY);
+
+    let plain_out = tool
+        .call(serde_json::json!({
+            "url": format!("http://localhost:{port}/plain"),
+            "strip_links": true
+        }))
+        .await
+        .expect("plain fetch succeeds")
+        .text()
+        .to_owned();
+    let (plain_header, plain_body) = split_header(&plain_out);
+    assert!(
+        plain_header.contains("extraction: plain") && !plain_header.contains("title:"),
+        "got: {plain_header}"
+    );
+    assert_eq!(plain_body, "plain [link](https://example.com)");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn partial_readability_reports_kept_of_total_and_title() {
+    let prose = "<p>Substantial article prose describing the release in detail.</p>".repeat(6);
+    let mut nav = String::new();
+    for i in 0..12 {
+        write!(nav, r#"<li><a href="/s/{i}">Navigation item {i}</a></li>"#)
+            .expect("writing to a String cannot fail");
+    }
+    let html = format!(
+        "<html><head><title>Release Notes</title></head><body>\
+         <nav><ul>{nav}</ul></nav><article><h1>Release Notes</h1>{prose}</article></body></html>"
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("binds");
+    let port = listener.local_addr().expect("addr").port();
+    let app = Router::new().route(
+        "/notes",
+        get(move || {
+            let body = html.clone();
+            async move { Html(body) }
+        }),
+    );
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serves");
+    });
+
+    let tool = loopback_tool(port);
+    let out = tool
+        .call(serde_json::json!({ "url": format!("http://localhost:{port}/notes") }))
+        .await
+        .expect("notes fetch succeeds")
+        .text()
+        .to_owned();
+    let (header, _body) = split_header(&out);
+    let lines: Vec<&str> = header.lines().collect();
+    assert_eq!(lines.len(), 4, "got: {header}");
+    assert!(
+        lines[2].starts_with("extraction: readability, ")
+            && lines[2].ends_with(" characters; set raw for the whole page"),
+        "got: {}",
+        lines[2]
+    );
+    assert_eq!(lines[3], "title: Release Notes");
+}

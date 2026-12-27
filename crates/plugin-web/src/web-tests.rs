@@ -357,7 +357,11 @@ fn the_fetch_tools_schema_is_the_one_a_model_reads_under_the_default_policy() {
                 },
                 "raw": {
                     "type": "boolean",
-                    "description": "Skip article extraction and render the whole HTML document. Use for a page that is mostly a table or list, where extraction would discard the content. Ignored for non-HTML responses. Defaults to false."
+                    "description": "Skip article extraction and render the whole HTML document. Use for non-article pages (such as profiles, directories, tables, or lists) or when a readability extraction kept less of the page than needed. Ignored for non-HTML responses. Defaults to false."
+                },
+                "strip_links": {
+                    "type": "boolean",
+                    "description": "Unwrap hyperlinks inside HTML pages so anchor text stays as plain text without target URLs. Keeps the top-level url: provenance header intact. Ignored for non-HTML responses. Defaults to false."
                 }
             },
             "required": ["url"]
@@ -395,8 +399,8 @@ fn a_custom_fetch_policy_reaches_the_fetch_tools_schema() {
 /// fetch task starts. Each fails its call as invalid arguments, and its
 /// message is pinned word for word, because a model reads it. A call
 /// with several faults reports the first: the `url` argument, then
-/// `max_chars`, then `raw`, and only then what the policy makes of the
-/// URL.
+/// `max_chars`, then `raw`, then `strip_links`, and only then what the
+/// policy makes of the URL.
 #[test]
 fn a_call_the_tool_refuses_fails_as_invalid_arguments_with_its_message_word_for_word() {
     let loaded = loaded();
@@ -415,8 +419,12 @@ fn a_call_the_tool_refuses_fails_as_invalid_arguments_with_its_message_word_for_
             "web_fetch: max_chars must be a positive integer",
         ),
         (
-            json!({ "url": literal, "raw": "yes" }),
+            json!({ "url": literal, "raw": "yes", "strip_links": "yes" }),
             "web_fetch: raw must be a boolean",
+        ),
+        (
+            json!({ "url": literal, "strip_links": "yes" }),
+            "web_fetch: strip_links must be a boolean",
         ),
         (json!({ "url": "not a url" }), "invalid url"),
         (

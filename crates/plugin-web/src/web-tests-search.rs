@@ -557,7 +557,7 @@ fn no_debug_text_and_no_failure_holds_the_brave_api_key() {
     );
 
     let in_flight = pack.start("search", &json!({ "query": "rust" }).to_string());
-    let web = Web::load().expect("the Plugin loads");
+    let web = Web::load("{}").expect("the Plugin loads");
     for shown in [
         format!("{loaded:?}"),
         format!("{pack:?}"),

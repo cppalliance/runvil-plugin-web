@@ -168,15 +168,10 @@ impl Plugin for Web {
     /// Builds the fetch client over the default policy and the search
     /// client, and starts the runtime. It refuses the load when one of
     /// the three cannot be built, and it never panics.
-    fn load() -> Result<Web, Refusal> {
-        Web::with_fetch_config(FetchConfig::default())
-    }
-
-    fn load_with(credentials: &str) -> Result<Web, Refusal> {
-        let mut input: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(credentials)
-                .map_err(|_| Refusal::new("invalid application settings"))?;
-        let mut web = Self::load()?;
+    fn load(resources: &str) -> Result<Web, Refusal> {
+        let mut input: serde_json::Map<String, serde_json::Value> = serde_json::from_str(resources)
+            .map_err(|_| Refusal::new("invalid application settings"))?;
+        let mut web = Web::with_fetch_config(FetchConfig::default())?;
         // Check before retaining just the search entry: even unrelated
         // startup settings prevent later calls from supplying a key.
         if !input.is_empty() {
@@ -186,7 +181,7 @@ impl Plugin for Web {
         Ok(web)
     }
 
-    fn new_pack(&self, _pack: &str) -> Result<Box<dyn Pack>, Refusal> {
+    fn new_pack(&self, _pack: &str, _resources: &str) -> Result<Box<dyn Pack>, Refusal> {
         Ok(Box::new(WebPack {
             startup: self.startup.clone(),
             fetch: self.fetch.clone(),

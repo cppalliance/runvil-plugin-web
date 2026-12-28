@@ -74,12 +74,12 @@ impl Plugin for Loopback {
     const VERSION: &'static str = Web::VERSION;
     const PACKS: &'static [PackInfo] = Web::PACKS;
 
-    fn load() -> Result<Loopback, Refusal> {
+    fn load(_resources: &str) -> Result<Loopback, Refusal> {
         Web::with_fetch_config(loopback_policy()).map(Loopback)
     }
 
-    fn new_pack(&self, pack: &str) -> Result<Box<dyn Pack>, Refusal> {
-        self.0.new_pack(pack)
+    fn new_pack(&self, pack: &str, _resources: &str) -> Result<Box<dyn Pack>, Refusal> {
+        self.0.new_pack(pack, "{}")
     }
 }
 
@@ -284,7 +284,7 @@ fn the_pack_and_all_tools_expose_authoring_notes() {
 
 #[test]
 fn tool_help_returns_empty_for_unknown_packs_and_tools() {
-    let web = Web::load().expect("the Plugin loads");
+    let web = Web::load("{}").expect("the Plugin loads");
     assert_eq!(web.tool_help("other/pack", "fetch"), "");
     assert_eq!(web.tool_help("other/pack", "search"), "");
     assert_eq!(web.tool_help(PACK, "unknown"), "");
@@ -380,7 +380,7 @@ fn help_and_execution_list_the_same_schemas_under_the_loaded_policy() {
         LOOPBACK_MAX_CHARS
     );
     assert_eq!(tools[1].input_schema["required"], json!(["query"]));
-    let pack = web.new_pack(PACK).expect("the Pack instance is made");
+    let pack = web.new_pack(PACK, "{}").expect("the Pack instance is made");
     assert_eq!(tools, pack.tools());
 }
 
@@ -623,7 +623,7 @@ fn mark_this_thread(ended: &Arc<AtomicUsize>) {
 /// still at work.
 #[test]
 fn dropping_the_instance_ends_every_thread_of_its_runtime() {
-    let web = Web::load().expect("the Plugin loads");
+    let web = Web::load("{}").expect("the Plugin loads");
     let ended = Arc::new(AtomicUsize::new(0));
     let (marked, marks) = mpsc::channel();
 
@@ -677,9 +677,9 @@ mod search;
 
 #[test]
 fn application_settings_are_objects_and_an_absent_search_grant_stays_absent() {
-    assert!(Web::load_with("null").is_err());
-    assert!(Web::load_with("{ }").unwrap().startup.is_none());
-    let web = Web::load_with(r#"{"providers":{}}"#).unwrap();
+    assert!(Web::load("null").is_err());
+    assert!(Web::load("{ }").unwrap().startup.is_none());
+    let web = Web::load(r#"{"providers":{}}"#).unwrap();
     assert_eq!(web.startup.as_deref(), Some("{}"));
 }
 

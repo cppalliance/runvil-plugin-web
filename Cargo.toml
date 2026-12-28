@@ -9,11 +9,11 @@ license = "BSL-1.0"
 [workspace.dependencies]
 # The SDK pin selects the contract version. A Host loads this
 # Plugin only when its Harness speaks the same contract version.
-runvil-plugin-sdk = { git = "https://github.com/cppalliance/runvil-plugin-api", rev = "5102769e4b08fb866d04d75b9df5bf2f65e1cc98", version = "0.15.0" }
+runvil-plugin-sdk = { git = "https://github.com/cppalliance/runvil-plugin-api", rev = "d246100ddd6612fc9024a34bc935add78b7f8276", version = "0.16.0" }
 # The web search client, its `runvil/web-search` resource entry, its
 # request and result types, and `clean_web_url`, from
 # `cppalliance/runvil-core`, pinned to a commit.
-host-client = { version = "0.3.0", git = "https://github.com/cppalliance/runvil-core", rev = "edfc74ca4dc5ad351297bba8e21af519cc591d4f" }
+host-client = { version = "0.3.0", git = "https://github.com/cppalliance/runvil-core", rev = "f82d7f323c9ca77bcbbae845347b0be014d6ea1d" }
 # The fetch tool's HTTP client, over rustls with one crypto backend,
 # aws-lc-rs. reqwest 0.13 has no feature that picks `ring`, and CI checks
 # that `ring` stays out of the workspace's normal dependency graph. Root

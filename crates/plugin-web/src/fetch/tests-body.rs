@@ -18,7 +18,7 @@ async fn oversized_html_is_refused() {
 
     let url = format!("http://localhost:{port}/large");
     let result = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("an oversized HTML body is a soft return")
         .text()
@@ -41,7 +41,7 @@ async fn declared_content_length_over_cap_is_refused_before_read() {
 
     let url = format!("http://localhost:{port}/liar");
     let result = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("a declared Content-Length over the cap is a soft return")
         .text()
@@ -64,7 +64,7 @@ async fn gzip_bomb_refused_on_decompressed_count() {
 
     let url = format!("http://localhost:{port}/gzip");
     let result = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("a gzip body that decompresses past the cap is a soft return")
         .text()
@@ -82,7 +82,7 @@ async fn a_short_article_below_a_long_menu_is_returned_and_raw_returns_the_menu(
     let url = format!("http://localhost:{port}/archive");
 
     let out = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("an archive fetch must succeed")
         .text()
@@ -99,7 +99,7 @@ async fn a_short_article_below_a_long_menu_is_returned_and_raw_returns_the_menu(
     assert!(!body.contains("Archive entry"), "got: {body}");
 
     let out = tool
-        .call(serde_json::json!({ "url": url, "raw": true }))
+        .call(serde_json::json!({ "url": url, "raw": true }), None)
         .await
         .expect("a raw archive fetch must succeed")
         .text()
@@ -125,7 +125,7 @@ async fn a_page_with_no_article_over_max_chars_returns_the_cut_whole_page() {
     let url = format!("http://localhost:{port}/topics");
 
     let out = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("a topics fetch must succeed")
         .text()
@@ -148,7 +148,7 @@ async fn a_short_article_under_leading_spaces_is_returned_when_they_push_the_pag
     let url = format!("http://localhost:{port}/padded");
 
     let out = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("a padded fetch must succeed")
         .text()
@@ -173,7 +173,10 @@ async fn text_over_max_chars_is_truncated_on_char_boundary() {
     let max_chars = 25usize;
     let url = format!("http://localhost:{port}/unicode");
     let out = tool
-        .call(serde_json::json!({ "url": url, "max_chars": max_chars }))
+        .call(
+            serde_json::json!({ "url": url, "max_chars": max_chars }),
+            None,
+        )
         .await
         .expect("a unicode fetch through allow_exact must succeed")
         .text()
@@ -198,7 +201,10 @@ async fn per_call_max_chars_is_clamped_to_the_configured_ceiling() {
 
     let url = format!("http://localhost:{port}/plainbig");
     let out = tool
-        .call(serde_json::json!({ "url": url, "max_chars": 1_000_000 }))
+        .call(
+            serde_json::json!({ "url": url, "max_chars": 1_000_000 }),
+            None,
+        )
         .await
         .expect("a plain fetch must succeed")
         .text()
@@ -225,7 +231,7 @@ async fn body_one_byte_under_cap_succeeds_untruncated() {
 
     let url = format!("http://localhost:{port}/");
     let out = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("a body one byte under the cap must be accepted")
         .text()
@@ -243,7 +249,7 @@ async fn html_is_extracted_and_reports_readability() {
 
     let url = format!("http://localhost:{port}/");
     let out = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("a loopback html fetch must succeed")
         .text()
@@ -261,7 +267,7 @@ async fn raw_forces_whole_page_render_keeping_table() {
 
     let url = format!("http://localhost:{port}/table");
     let out = tool
-        .call(serde_json::json!({ "url": url, "raw": true }))
+        .call(serde_json::json!({ "url": url, "raw": true }), None)
         .await
         .expect("a raw table fetch must succeed")
         .text()
@@ -282,7 +288,7 @@ async fn json_is_returned_verbatim_as_plain() {
 
     let url = format!("http://localhost:{port}/json");
     let out = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("a json fetch must succeed")
         .text()
@@ -304,7 +310,7 @@ async fn oversized_json_is_hard_refused_not_truncated() {
 
     let url = format!("http://localhost:{port}/jsonbig");
     let result = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("an oversized json body is a soft return")
         .text()
@@ -326,7 +332,7 @@ async fn flat_text_body_read_failure_is_soft() {
     // hard error: identical to the HTML and structured routes. A `text()`
     // return proves the outcome was soft trusted output.
     let outcome = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("a mid-stream flat-text failure must be a soft return, not a hard error");
     assert!(
@@ -347,7 +353,7 @@ async fn unrecognized_charset_is_refused_naming_the_label() {
 
     let url = format!("http://localhost:{port}/badcharset");
     let result = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("an unrecognized charset is a soft return")
         .text()
@@ -363,7 +369,7 @@ async fn pdf_is_refused_naming_the_type() {
 
     let url = format!("http://localhost:{port}/pdf");
     let result = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("a pdf response is a soft return")
         .text()
@@ -379,7 +385,7 @@ async fn octet_stream_is_refused() {
 
     let url = format!("http://localhost:{port}/octet");
     let result = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("an octet-stream response is a soft return")
         .text()
@@ -395,7 +401,7 @@ async fn absent_content_type_is_refused() {
 
     let url = format!("http://localhost:{port}/notype");
     let result = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("an absent content type is a soft return")
         .text()
@@ -411,7 +417,7 @@ async fn latin1_page_decodes_with_declared_charset() {
 
     let url = format!("http://localhost:{port}/latin1");
     let out = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("a latin-1 fetch must succeed")
         .text()
@@ -434,7 +440,7 @@ async fn plain_text_over_cap_is_truncated_not_refused() {
 
     let url = format!("http://localhost:{port}/plainbig");
     let out = tool
-        .call(serde_json::json!({ "url": url }))
+        .call(serde_json::json!({ "url": url }), None)
         .await
         .expect("an oversized flat-text body must be truncated, not refused")
         .text()
@@ -479,13 +485,19 @@ async fn strip_links_reclaims_trailing_prose_and_preserves_provenance_headers() 
     let url = format!("http://localhost:{port}/links");
     let limit = 2_000usize;
     let kept = tool
-        .call(serde_json::json!({ "url": url, "max_chars": limit, "strip_links": false }))
+        .call(
+            serde_json::json!({ "url": url, "max_chars": limit, "strip_links": false }),
+            None,
+        )
         .await
         .expect("fetch with links succeeds")
         .text()
         .to_owned();
     let stripped = tool
-        .call(serde_json::json!({ "url": url, "max_chars": limit, "strip_links": true }))
+        .call(
+            serde_json::json!({ "url": url, "max_chars": limit, "strip_links": true }),
+            None,
+        )
         .await
         .expect("fetch without links succeeds")
         .text()
@@ -537,10 +549,13 @@ async fn strip_links_unwraps_mediawiki_and_leaves_plain_and_json_untouched() {
 
     let tool = loopback_tool(port);
     let wiki_out = tool
-        .call(serde_json::json!({
-            "url": format!("http://localhost:{port}/wiki"),
-            "strip_links": true
-        }))
+        .call(
+            serde_json::json!({
+                "url": format!("http://localhost:{port}/wiki"),
+                "strip_links": true
+            }),
+            None,
+        )
         .await
         .expect("wiki fetch succeeds")
         .text()
@@ -559,10 +574,13 @@ async fn strip_links_unwraps_mediawiki_and_leaves_plain_and_json_untouched() {
     );
 
     let json_out = tool
-        .call(serde_json::json!({
-            "url": format!("http://localhost:{port}/json"),
-            "strip_links": true
-        }))
+        .call(
+            serde_json::json!({
+                "url": format!("http://localhost:{port}/json"),
+                "strip_links": true
+            }),
+            None,
+        )
         .await
         .expect("json fetch succeeds")
         .text()
@@ -575,10 +593,13 @@ async fn strip_links_unwraps_mediawiki_and_leaves_plain_and_json_untouched() {
     assert_eq!(json_body, JSON_BODY);
 
     let plain_out = tool
-        .call(serde_json::json!({
-            "url": format!("http://localhost:{port}/plain"),
-            "strip_links": true
-        }))
+        .call(
+            serde_json::json!({
+                "url": format!("http://localhost:{port}/plain"),
+                "strip_links": true
+            }),
+            None,
+        )
         .await
         .expect("plain fetch succeeds")
         .text()
@@ -620,7 +641,10 @@ async fn partial_readability_reports_kept_of_total_and_title() {
 
     let tool = loopback_tool(port);
     let out = tool
-        .call(serde_json::json!({ "url": format!("http://localhost:{port}/notes") }))
+        .call(
+            serde_json::json!({ "url": format!("http://localhost:{port}/notes") }),
+            None,
+        )
         .await
         .expect("notes fetch succeeds")
         .text()
@@ -635,4 +659,69 @@ async fn partial_readability_reports_kept_of_total_and_title() {
         lines[2]
     );
     assert_eq!(lines[3], "title: Release Notes");
+}
+
+/// The page fits the ceiling but not the default of a model with a small
+/// window. The article is kept for that model, and the header says how much
+/// of the page it leaves out. The whole page would be cut with no such sign.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_small_window_keeps_the_article_and_reports_what_it_leaves_out() {
+    let mut menu = String::new();
+    for i in 0..200 {
+        write!(menu, r#"<li><a href="/a/{i}">Archive entry {i}</a></li>"#)
+            .expect("writing to a String cannot fail");
+    }
+    let prose =
+        "<p>The article a reader came for, which says one thing in plain words.</p>".repeat(5);
+    let html = format!(
+        "<html><head><title>T</title></head><body><nav><ul>{menu}</ul></nav>\
+         <article><h1>The article</h1>{prose}</article></body></html>"
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("binds");
+    let port = listener.local_addr().expect("addr").port();
+    let app = Router::new().route(
+        "/menu",
+        get(move || {
+            let body = html.clone();
+            async move { Html(body) }
+        }),
+    );
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serves");
+    });
+
+    let tool = loopback_tool(port);
+    let args = serde_json::json!({ "url": format!("http://localhost:{port}/menu") });
+    let small = tool
+        .call(args.clone(), Some(r#"{"context":16000}"#))
+        .await
+        .expect("a fetch for a small window succeeds")
+        .text()
+        .to_owned();
+    let (header, body) = split_header(&small);
+    assert!(
+        header.contains("truncated: false")
+            && header.contains("extraction: readability, ")
+            && header.contains(" characters; set raw for the whole page"),
+        "got: {header}"
+    );
+    assert!(
+        body.contains("The article a reader came for") && !body.contains("Archive entry"),
+        "got: {body}"
+    );
+
+    let large = tool
+        .call(args, Some(r#"{"context":200000}"#))
+        .await
+        .expect("a fetch for a large window succeeds")
+        .text()
+        .to_owned();
+    let (header, body) = split_header(&large);
+    assert!(
+        header.contains("truncated: false") && header.contains("extraction: raw-html"),
+        "got: {header}"
+    );
+    assert!(body.contains("Archive entry"), "got: {body}");
 }
